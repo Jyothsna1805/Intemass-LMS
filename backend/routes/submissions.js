@@ -98,6 +98,7 @@ const upload = multer({ storage });
 
 const util = require('util');
 const execProc = util.promisify(require('child_process').exec);
+const storageService = require('../services/storageService');
 
 // Submit answer to a question (Student)
 router.post('/', authenticate, authorize('student'), upload.single('file'), async (req, res) => {
@@ -132,8 +133,16 @@ router.post('/', authenticate, authorize('student'), upload.single('file'), asyn
             if (fs.existsSync(topoPath)) {
                 topologyJson = fs.readFileSync(topoPath, 'utf8');
             }
+
+            // Sync student sheet and extracted diagrams to MinIO S3 bucket asynchronously
+            storageService.uploadFile(inputPath, file.filename).catch(e => console.warn('[MinIO Sync]', e.message));
+            if (fs.existsSync(extractedPath)) {
+                storageService.uploadFile(extractedPath, extractedFilename).catch(e => console.warn('[MinIO Sync Diagram]', e.message));
+            }
         } catch (err) {
             console.error("Extraction error:", err);
+            // Even if extraction failed, preserve uploaded file in MinIO
+            storageService.uploadFile(inputPath, file.filename).catch(e => console.warn('[MinIO Sync]', e.message));
         }
     }
 

@@ -30,6 +30,8 @@ const reportsRoutes = require('./routes/reports');
 const massFeedbackRoutes = require('./routes/mass_feedback');
 const { router: notificationsRoutes } = require('./routes/notifications');
 const teacherFeedbackRoutes = require('./routes/teacher_feedback');
+const storageRoutes = require('./routes/storage');
+const { initStorage } = require('./services/storageService');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/questions', questionRoutes);
@@ -42,6 +44,7 @@ app.use('/api/reports', reportsRoutes);
 app.use('/api/mass-feedback', massFeedbackRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/teacher-feedback', teacherFeedbackRoutes);
+app.use('/api/storage', storageRoutes);
 
 // Optional proxy to Flask ML service running on localhost:5000
 app.post('/grade', (req, res) => {
@@ -116,6 +119,13 @@ const startServer = () => {
                 }
             } catch (error) {
                 console.error('Database initialization warning:', error);
+            }
+
+            // Initialize MinIO S3 Private Cloud Storage
+            try {
+                await initStorage();
+            } catch (storageErr) {
+                console.warn('[Storage] MinIO initialization notice:', storageErr.message);
             }
         })();
     });

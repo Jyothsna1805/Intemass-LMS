@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const util = require('util');
 const execProc = util.promisify(require('child_process').exec);
 const stringSimilarity = require('string-similarity');
+const storageService = require('../services/storageService');
 
 const generateId = () => crypto.randomUUID();
 
@@ -257,6 +258,9 @@ router.post('/', authenticate, authorize(['teacher', 'master']), upload.array('s
                 message: `Batch Upload Job ${jobId.substring(0, 8)} finished! ${processed}/${totalFiles} scripts processed successfully.`,
                 link: `/teacher/assignments/${assignmentId}/submissions`
             });
+
+            // Sync all extracted files to MinIO S3 bucket in background
+            storageService.syncLocalToMinio().catch(e => console.warn('[MinIO Sync]', e.message));
 
         }, 100);
 
