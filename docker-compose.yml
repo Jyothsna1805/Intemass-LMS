@@ -2,7 +2,28 @@ version: '3.8'
 
 services:
   # =========================================================================
-  # MinIO: Private Self-Hosted S3-Compatible Object Storage
+  # 1. PostgreSQL: Cloud / Private Server Relational Database (Zero SQLite)
+  # =========================================================================
+  postgres:
+    image: postgres:15-alpine
+    container_name: intemass-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: intemass_admin
+      POSTGRES_PASSWORD: intemass_cloud_secure_pwd
+      POSTGRES_DB: intemass_lms
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U intemass_admin -d intemass_lms"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # =========================================================================
+  # 2. MinIO: Private Self-Hosted S3-Compatible Cloud Object Storage
   # =========================================================================
   minio:
     image: minio/minio:latest
@@ -24,32 +45,44 @@ services:
       retries: 5
 
   # =========================================================================
-  # Intemass LMS Full-Stack Web Application (Node + React + OCR)
+  # 3. Intemass Cloud API Gateway & AI Evaluation Engine
+  # Set API_ONLY_MODE=true to enforce strict API-only external access
   # =========================================================================
   app:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: intemass-lms-app
+    container_name: intemass-cloud-api
     restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
       - PORT=3000
       - JWT_SECRET=super_secret_jwt_key_for_intemass
+      - DB_TYPE=postgres
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=intemass_admin
+      - DB_PASSWORD=intemass_cloud_secure_pwd
+      - DB_NAME=intemass_lms
       - MINIO_ENDPOINT=minio
       - MINIO_PORT=9000
       - MINIO_USE_SSL=false
       - MINIO_ACCESS_KEY=minioadmin
       - MINIO_SECRET_KEY=minioadmin
       - MINIO_BUCKET=intemass-submissions
+      - API_ONLY_MODE=false
     depends_on:
+      postgres:
+        condition: service_healthy
       minio:
         condition: service_healthy
     volumes:
       - app_uploads:/app/backend/uploads
 
 volumes:
+  postgres_data:
+    driver: local
   minio_data:
     driver: local
   app_uploads:

@@ -31,7 +31,40 @@ const massFeedbackRoutes = require('./routes/mass_feedback');
 const { router: notificationsRoutes } = require('./routes/notifications');
 const teacherFeedbackRoutes = require('./routes/teacher_feedback');
 const storageRoutes = require('./routes/storage');
+const v1ApiRoutes = require('./routes/v1_api');
+const apiAdminRoutes = require('./routes/api_admin');
+const apiDocsRoutes = require('./routes/api_docs');
 const { initStorage } = require('./services/storageService');
+const { ensureApiTables } = require('./middleware/apiKeyAuth');
+
+// External Cloud API v1 (API-Key Authenticated, Strictly Tenant-Isolated) & OpenAPI Docs
+app.use('/api/v1', v1ApiRoutes);
+app.use('/api', apiDocsRoutes);
+app.use('/api/admin', apiAdminRoutes);
+
+// Strict API-Only Gateway Enforcement Mode (when API_ONLY_MODE=true in Cloud deployment)
+// Blocks direct customer/school access to internal web routes; allows only /api/v1, /api/docs, /api/health, and internal admin auth
+if (process.env.API_ONLY_MODE === 'true') {
+    app.use((req, res, next) => {
+        const p = req.path || '';
+        const allowed =
+            p.startsWith('/api/v1') ||
+            p === '/api/docs' ||
+            p === '/api/openapi.json' ||
+            p === '/api/health' ||
+            p.startsWith('/api/storage/files') ||
+            p.startsWith('/api/auth') ||
+            p.startsWith('/api/admin');
+        if (!allowed) {
+            return res.status(403).json({
+                error: 'API_ONLY_ACCESS_POLICY',
+                message: 'Direct system/UI access is disabled in Cloud API-Only Mode. Schools and customers must integrate exclusively via /api/v1 using an issued X-API-Key.',
+                docs_url: '/api/docs'
+            });
+        }
+        next();
+    });
+}
 
 app.use('/api/auth', authRoutes);
 app.use('/api/questions', questionRoutes);
@@ -119,6 +152,13 @@ const startServer = () => {
                 }
             } catch (error) {
                 console.error('Database initialization warning:', error);
+            }
+
+            // Initialize External API Keys & Audit Log tables
+            try {
+                await ensureApiTables();
+            } catch (apiErr) {
+                console.warn('[ApiGateway] Table init notice:', apiErr.message);
             }
 
             // Initialize MinIO S3 Private Cloud Storage
