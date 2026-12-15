@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Intemass — Separated School Exam Portal (Option 2 Client)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <!-- Header -->
+  <header class="bg-slate-900 border-b border-indigo-800/50 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 uppercase tracking-wider">
+            Option 2 • Separated Client Portal
+          </span>
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
+            API-Only (/api/v1 + X-API-Key)
+          </span>
+        </div>
+        <h1 class="text-xl font-extrabold text-white mt-1.5">School Exam & Assessment Portal</h1>
+        <p class="text-xs text-slate-400">Zero direct database or internal system access — all exams, OCR uploads & reports run strictly via Intemass Cloud API.</p>
+      </div>
+      <div id="connectedSchoolBadge" class="hidden bg-indigo-950/70 border border-indigo-700/60 rounded-xl px-4 py-2 text-right">
+        <div class="text-xs font-extrabold text-white" id="hdrSchoolName">School</div>
+        <div class="text-[11px] text-emerald-400 font-mono" id="hdrSchoolMeta">Connected</div>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+    <!-- Step 1: School API Connection -->
+    <section class="bg-slate-900 border border-indigo-900/60 rounded-2xl p-6 shadow-xl">
+      <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-2 mb-4">
+        <div>
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-indigo-300">Step 1 — Connect School Tenant via API Key</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Generate a key in Master Admin → Cloud & API Gateway, then paste it below.</p>
+        </div>
+        <a href="/api/docs" target="_blank" class="text-xs font-bold text-emerald-400 hover:text-emerald-300 underline">View Swagger API Docs ↗</a>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+        <div class="md:col-span-4">
+          <label class="block text-[11px] font-bold uppercase text-slate-400 mb-1">Intemass Cloud API Base URL</label>
+          <input id="apiBaseInput" type="text" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+        <div class="md:col-span-5">
+          <label class="block text-[11px] font-bold uppercase text-slate-400 mb-1">School X-API-Key</label>
+          <input id="apiKeyInput" type="password" placeholder="intm_live_..." class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+        <div class="md:col-span-3 flex items-end">
+          <button onclick="connectSchool()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs uppercase tracking-wider py-2.5 px-4 rounded-xl transition shadow-lg">
+            Connect School
+          </button>
+        </div>
+      </div>
+      <div id="connectError" class="hidden mt-3 text-xs text-rose-300 bg-rose-950/60 border border-rose-700/60 px-3 py-2 rounded-lg"></div>
+    </section>
+
+    <!-- Main Workspace (shown after school API connection) -->
+    <div id="portalWorkspace" class="hidden space-y-8">
+      <!-- Step 2: Student Login / Selection & Mode Tabs -->
+      <section class="bg-slate-900 border border-indigo-900/60 rounded-2xl p-6 shadow-xl space-y-5">
+        <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+          <div class="w-full lg:w-auto flex-1">
+            <h2 class="text-sm font-extrabold uppercase tracking-wider text-indigo-300 mb-2">Step 2 — Student Sign-In (Tenant Verified via API)</h2>
+            <div class="flex flex-col sm:flex-row gap-3">
+              <select id="studentDropdown" onchange="selectStudentFromDropdown()" class="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white min-w-[260px]">
+                <option value="">-- Pick Enrolled Student --</option>
+              </select>
+              <div class="flex gap-2 flex-1">
+                <input id="studentIdentifierInput" type="text" placeholder="Or type student email / roll no (e.g. 1@intemass.com)" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+                <button onclick="identifyStudent()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-4 py-2 rounded-xl whitespace-nowrap">
+                  Verify Student
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div id="activeStudentBox" class="hidden bg-emerald-950/50 border border-emerald-700/60 rounded-xl px-4 py-2.5 text-xs">
+            <div class="text-emerald-300 font-extrabold uppercase text-[10px]">Active Exam Candidate</div>
+            <div class="text-white font-bold" id="activeStudentName">-</div>
+            <div class="text-slate-300 font-mono text-[11px]" id="activeStudentMeta">-</div>
+          </div>
+        </div>
+
+        <!-- Portal Navigation Tabs -->
+        <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
+          <button onclick="switchTab('exams')" id="tabBtnExams" class="px-4 py-2 rounded-xl text-xs font-extrabold uppercase bg-indigo-600 text-white">Take Exam</button>
+          <button onclick="switchTab('studentReport')" id="tabBtnStudentReport" class="px-4 py-2 rounded-xl text-xs font-extrabold uppercase bg-slate-800 text-slate-300 hover:text-white">My Report Card</button>
+          <button onclick="switchTab('masterReport')" id="tabBtnMasterReport" class="px-4 py-2 rounded-xl text-xs font-extrabold uppercase bg-slate-800 text-slate-300 hover:text-white">School Master Standings</button>
+        </div>
+      </section>
+
+      <!-- TAB 1: EXAMS -->
+      <section id="tabExams" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Assignments List -->
+        <div class="lg:col-span-4 bg-slate-900 border border-indigo-900/60 rounded-2xl p-5 space-y-4 h-fit">
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-indigo-300">Available School Exams</h3>
+          <div id="assignmentsList" class="space-y-2.5"></div>
+        </div>
+
+        <!-- Exam Question Runner -->
+        <div class="lg:col-span-8 bg-slate-900 border border-indigo-900/60 rounded-2xl p-6 space-y-5">
+          <div id="examEmptyState" class="text-center py-12 text-slate-400 text-sm">
+            Select an exam from the left panel to load questions via <code class="text-indigo-300">GET /api/v1/assignments/:id</code>.
+          </div>
+          <div id="examRunner" class="hidden space-y-6">
+            <div class="border-b border-slate-800 pb-4">
+              <span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300" id="examSubject">Subject</span>
+              <h3 class="text-lg font-extrabold text-white mt-1" id="examTitle">Exam Title</h3>
+              <p class="text-xs text-slate-400 mt-1" id="examInstructions"></p>
+            </div>
+            <div id="questionsContainer" class="space-y-6"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: STUDENT REPORT CARD -->
+      <section id="tabStudentReport" class="hidden bg-slate-900 border border-indigo-900/60 rounded-2xl p-6 space-y-4">
+        <div class="flex justify-between items-center">
+          <h3 class="text-sm font-extrabold uppercase tracking-wider text-indigo-300">Individual Student Report Card (via /api/v1/reports/students/:id)</h3>
+          <button onclick="loadStudentReport()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold">Refresh Report</button>
+        </div>
+        <div id="studentReportBody" class="text-xs text-slate-300">Select or verify a student to view their report card.</div>
+      </section>
+
+      <!-- TAB 3: SCHOOL MASTER REPORT -->
+      <section id="tabMasterReport" class="hidden bg-slate-900 border border-indigo-900/60 rounded-2xl p-6 space-y-4">
+        <div class="flex justify-between items-center">
+          <h3 class="text-sm font-extrabold uppercase tracking-wider text-indigo-300">Whole-School Master Report (via /api/v1/reports/master)</h3>
+          <button onclick="loadMasterReport()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold">Refresh Master Report</button>
+        </div>
+        <div id="masterReportBody" class="text-xs text-slate-300">Loading...</div>
+      </section>
+    </div>
+
+    <!-- Live API Trace Log (Proves Option 2 uses strictly /api/v1) -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+      <div class="flex justify-between items-center mb-3">
+        <h3 class="text-xs font-extrabold uppercase tracking-wider text-emerald-400">Live Option 2 API Trace (All Calls Use Strictly /api/v1 + X-API-Key)</h3>
+        <button onclick="document.getElementById('apiTraceLog').innerHTML=''" class="text-[11px] text-slate-400 hover:text-white">Clear</button>
+      </div>
+      <div id="apiTraceLog" class="bg-slate-950 rounded-xl p-3 max-h-48 overflow-y-auto font-mono text-[11px] space-y-1.5 text-slate-300">
+        <div class="text-slate-500">Waiting for API connection...</div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let state = {
+      apiBase: '',
+      apiKey: '',
+      school: null,
+      students: [],
+      activeStudent: null,
+      assignments: []
+    };
+
+    // Auto-detect API Base URL (works whether served on /school-portal or standalone port 8080)
+    (function initDefaults() {
+      const origin = window.location.origin;
+      const defaultBase = (window.location.port === '8080')
+        ? `${window.location.protocol}//${window.location.hostname}:3000`
+        : (origin.startsWith('http') ? origin : 'http://localhost:3000');
+      document.getElementById('apiBaseInput').value = defaultBase;
+
+      const savedKey = localStorage.getItem('intemass_portal_api_key');
+      if (savedKey) document.getElementById('apiKeyInput').value = savedKey;
+    })();
+
+    function appendTrace(method, path, status, summary) {
+      const box = document.getElementById('apiTraceLog');
+      if (box.children.length === 1 && box.children[0].textContent.includes('Waiting')) box.innerHTML = '';
+      const color = status >= 200 && status < 300 ? 'text-emerald-400' : 'text-rose-400';
+      const el = document.createElement('div');
+      el.innerHTML = `<span class="text-slate-500">[${new Date().toLocaleTimeString()}]</span> <span class="text-indigo-300 font-bold">${method}</span> <span>${path}</span> → <span class="${color} font-bold">HTTP ${status}</span> <span class="text-slate-400">${summary || ''}</span>`;
+      box.prepend(el);
+    }
+
+    async function callApi(method, endpoint, body = null, isFormData = false) {
+      const url = state.apiBase.replace(/\/$/, '') + endpoint;
+      const headers = { 'X-API-Key': state.apiKey };
+      if (body && !isFormData) headers['Content-Type'] = 'application/json';
+
+      const res = await fetch(url, {
+        method,
+        headers,
+        body: body ? (isFormData ? body : JSON.stringify(body)) : undefined
+      });
+      const data = await res.json().catch(() => ({}));
+      appendTrace(method, endpoint, res.status, res.ok ? 'OK' : (data.error || 'Error'));
+      if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    async function connectSchool() {
+      const errBox = document.getElementById('connectError');
+      errBox.classList.add('hidden');
+      state.apiBase = document.getElementById('apiBaseInput').value.trim();
+      state.apiKey = document.getElementById('apiKeyInput').value.trim();
+
+      if (!state.apiKey) {
+        errBox.textContent = 'Please enter a School X-API-Key issued from Master Admin.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      localStorage.setItem('intemass_portal_api_key', state.apiKey);
+
+      try {
+        const schoolData = await callApi('GET', '/api/v1/school');
+        state.school = schoolData.school;
+
+        document.getElementById('hdrSchoolName').textContent = `${state.school.name} (${state.school.code})`;
+        document.getElementById('hdrSchoolMeta').textContent = `${schoolData.metrics.students} Students • ${schoolData.metrics.assignments} Exams`;
+        document.getElementById('connectedSchoolBadge').classList.remove('hidden');
+        document.getElementById('portalWorkspace').classList.remove('hidden');
+
+        const [stuData, asgData] = await Promise.all([
+          callApi('GET', '/api/v1/students'),
+          callApi('GET', '/api/v1/assignments')
+        ]);
+
+        state.students = stuData.students || [];
+        state.assignments = asgData.assignments || [];
+
+        const dd = document.getElementById('studentDropdown');
+        dd.innerHTML = '<option value="">-- Pick Enrolled Student --</option>';
+        state.students.forEach(s => {
+          const opt = document.createElement('option');
+          opt.value = s.id;
+          opt.textContent = `${s.full_name || s.email} (${s.roll_number || s.email})`;
+          dd.appendChild(opt);
+        });
+
+        if (state.students.length > 0) {
+          setActiveStudent(state.students[0]);
+          dd.value = state.students[0].id;
+        }
+
+        renderAssignments();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.remove('hidden');
+      }
+    }
+
+    function setActiveStudent(stu) {
+      state.activeStudent = stu;
+      document.getElementById('activeStudentBox').classList.remove('hidden');
+      document.getElementById('activeStudentName').textContent = stu.full_name || stu.email;
+      document.getElementById('activeStudentMeta').textContent = `${stu.email} • Roll: ${stu.roll_number || 'N/A'}`;
+    }
+
+    function selectStudentFromDropdown() {
+      const id = document.getElementById('studentDropdown').value;
+      const stu = state.students.find(s => s.id === id);
+      if (stu) setActiveStudent(stu);
+    }
+
+    async function identifyStudent() {
+      const val = document.getElementById('studentIdentifierInput').value.trim();
+      if (!val) return;
+      try {
+        const payload = val.includes('@') ? { email: val } : { roll_number: val };
+        const res = await callApi('POST', '/api/v1/students/identify', payload);
+        setActiveStudent(res.student);
+      } catch (err) {
+        alert('Verification failed: ' + err.message);
+      }
+    }
+
+    function renderAssignments() {
+      const list = document.getElementById('assignmentsList');
+      if (state.assignments.length === 0) {
+        list.innerHTML = '<div class="text-xs text-slate-500">No assignments found for this school yet.</div>';
+        return;
+      }
+      list.innerHTML = '';
+      state.assignments.forEach(a => {
+        const card = document.createElement('div');
+        card.className = 'bg-slate-950 border border-slate-800 hover:border-indigo-500 rounded-xl p-3.5 transition cursor-pointer';
+        card.innerHTML = `
+          <div class="text-[10px] font-bold uppercase text-indigo-400">${a.subject || 'General'}</div>
+          <div class="text-xs font-extrabold text-white mt-0.5">${a.title}</div>
+          <button class="mt-2.5 w-full py-1.5 bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white rounded-lg text-[11px] font-bold transition">
+            Open Exam
+          </button>
+        `;
+        card.onclick = () => loadExam(a.id);
+        list.appendChild(card);
+      });
+    }
+
+    async function loadExam(assignmentId) {
+      try {
+        const data = await callApi('GET', `/api/v1/assignments/${assignmentId}`);
+        document.getElementById('examEmptyState').classList.add('hidden');
+        document.getElementById('examRunner').classList.remove('hidden');
+
+        document.getElementById('examSubject').textContent = data.assignment.subject || 'Exam';
+        document.getElementById('examTitle').textContent = data.assignment.title;
+        document.getElementById('examInstructions').textContent = data.assignment.instructions || 'Answer below or upload a handwritten sheet for OCR + AI evaluation.';
+
+        const container = document.getElementById('questionsContainer');
+        container.innerHTML = '';
+
+        if (!data.questions || data.questions.length === 0) {
+          container.innerHTML = '<div class="text-xs text-slate-400">No questions linked to this assignment yet.</div>';
+          return;
+        }
+
+        data.questions.forEach((q, idx) => {
+          const qDiv = document.createElement('div');
+          qDiv.className = 'bg-slate-950 border border-slate-800 rounded-xl p-5 space-y-3';
+          qDiv.innerHTML = `
+            <div class="flex justify-between items-start gap-3">
+              <div>
+                <span class="text-[10px] font-bold uppercase bg-indigo-950 text-indigo-300 px-2 py-0.5 rounded">Q${idx + 1} • ${q.type || 'essay'}</span>
+                <p class="text-sm font-bold text-white mt-2 whitespace-pre-line">${q.question_text}</p>
+              </div>
+              <span class="text-xs font-extrabold text-emerald-400 whitespace-nowrap">${q.max_marks || 10} Marks</span>
+            </div>
+            <textarea id="ans_${q.id}" rows="3" placeholder="Type your answer here..." class="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-indigo-500"></textarea>
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="text-[11px] text-slate-400">
+                <label class="font-bold text-indigo-300 block mb-1">Or Upload Handwritten Sheet (OCR + S3 Archival):</label>
+                <input id="file_${q.id}" type="file" accept="image/*,.pdf" class="text-xs text-slate-300" />
+              </div>
+              <button onclick="submitQuestion('${assignmentId}', '${q.id}')" id="btn_${q.id}" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold rounded-xl whitespace-nowrap">
+                Submit & Grade via API
+              </button>
+            </div>
+            <div id="res_${q.id}" class="hidden bg-slate-900 border border-emerald-700/50 rounded-xl p-4 text-xs space-y-1.5"></div>
+          `;
+          container.appendChild(qDiv);
+        });
+      } catch (err) {
+        alert('Failed to load exam: ' + err.message);
+      }
+    }
+
+    async function submitQuestion(assignmentId, questionId) {
+      if (!state.activeStudent) {
+        alert('Please select or verify a student first.');
+        return;
+      }
+      const btn = document.getElementById(`btn_${questionId}`);
+      const resBox = document.getElementById(`res_${questionId}`);
+      const textVal = document.getElementById(`ans_${questionId}`).value.trim();
+      const fileInput = document.getElementById(`file_${questionId}`);
+      const fileObj = fileInput && fileInput.files && fileInput.files[0];
+
+      if (!textVal && !fileObj) {
+        alert('Please type an answer or attach a handwritten image file.');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Evaluating...';
+
+      try {
+        const fd = new FormData();
+        fd.append('student_id', state.activeStudent.id);
+        fd.append('assignment_id', assignmentId);
+        fd.append('question_id', questionId);
+        fd.append('answer_text', textVal);
+        if (fileObj) fd.append('file', fileObj);
+
+        const data = await callApi('POST', '/api/v1/submissions', fd, true);
+        const ev = data.evaluation || {};
+        resBox.classList.remove('hidden');
+        resBox.innerHTML = `
+          <div class="flex justify-between items-center">
+            <span class="font-extrabold text-emerald-400">Evaluated & Stored via Cloud API</span>
+            <span class="font-black text-white bg-emerald-600/30 border border-emerald-500/40 px-2.5 py-0.5 rounded-full">
+              ${ev.marks_awarded} / ${ev.max_marks} (${ev.grade})
+            </span>
+          </div>
+          <p class="text-slate-200"><span class="text-indigo-300 font-bold">Feedback:</span> ${ev.feedback || 'Recorded'}</p>
+          ${data.ocr_text ? `<p class="text-slate-300"><span class="text-amber-300 font-bold">OCR Extracted:</span> ${data.ocr_text}</p>` : ''}
+          ${data.file_url ? `<p class="text-indigo-300 font-mono text-[11px]">Cloud File: ${data.file_url}</p>` : ''}
+        `;
+      } catch (err) {
+        alert('Submission error: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Submit & Grade via API';
+      }
+    }
+
+    function switchTab(tab) {
+      document.getElementById('tabExams').classList.toggle('hidden', tab !== 'exams');
+      document.getElementById('tabStudentReport').classList.toggle('hidden', tab !== 'studentReport');
+      document.getElementById('tabMasterReport').classList.toggle('hidden', tab !== 'masterReport');
+
+      document.getElementById('tabBtnExams').className = tab === 'exams' ? 'px-4 py-2 rounded-xl text-xs font-extrabold uppercase bg-indigo-600 text-white' : 'px-4 py-2 rounded-xl text-xs font-extrabold uppercase bg-slate-800 text-slate-300';
+      document.getElementById('tabBtnStudentReport').className = tab === 'studentReport' ? 'px-4 py-2 rounded-xl text-xs font-extrabold uppercase bg-indigo-600 text-white' : 'px-4 py-2 rounded-xl text-xs font-extrabold uppercase bg-slate-800 text-slate-300';
+      document.getElementById('tabBtnMasterReport').className = tab === 'masterReport' ? 'px-4 py-2 rounded-xl text-xs font-extrabold uppercase bg-indigo-600 text-white' : 'px-4 py-2 rounded-xl text-xs font-extrabold uppercase bg-slate-800 text-slate-300';
+
+      if (tab === 'studentReport') loadStudentReport();
+      if (tab === 'masterReport') loadMasterReport();
+    }
+
+    async function loadStudentReport() {
+      const box = document.getElementById('studentReportBody');
+      if (!state.activeStudent) {
+        box.textContent = 'Select or verify a student first.';
+        return;
+      }
+      try {
+        const data = await callApi('GET', `/api/v1/reports/students/${state.activeStudent.id}`);
+        const p = data.performance;
+        box.innerHTML = `
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+              <div class="text-slate-400">Student</div>
+              <div class="text-sm font-extrabold text-white mt-1">${data.student.name}</div>
+              <div class="text-indigo-300">${data.student.school_name}</div>
+            </div>
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+              <div class="text-slate-400">Overall Percentage & Grade</div>
+              <div class="text-2xl font-black text-emerald-400 mt-1">${p.overall_percentage}% (Grade ${p.overall_grade})</div>
+            </div>
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+              <div class="text-slate-400">Total Marks</div>
+              <div class="text-2xl font-black text-white mt-1">${p.total_marks} / ${p.max_total_marks}</div>
+            </div>
+          </div>
+          <div class="space-y-2">
+            ${(data.detailed_submissions || []).map(s => `
+              <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 flex justify-between items-start gap-4">
+                <div>
+                  <div class="font-bold text-white">${s.question_text || 'Question'}</div>
+                  <div class="text-slate-400 mt-1">${s.feedback || ''}</div>
+                </div>
+                <div class="font-extrabold text-emerald-400 whitespace-nowrap">${s.marks_awarded ?? 0} / ${s.max_marks || 10}</div>
+              </div>
+            `).join('') || '<div class="text-slate-500">No submissions recorded yet.</div>'}
+          </div>
+        `;
+      } catch (err) {
+        box.innerHTML = `<span class="text-rose-400">${err.message}</span>`;
+      }
+    }
+
+    async function loadMasterReport() {
+      const box = document.getElementById('masterReportBody');
+      try {
+        const data = await callApi('GET', '/api/v1/reports/master');
+        box.innerHTML = `
+          <div class="mb-4 text-sm font-bold text-white">
+            ${data.school.name} (${data.school.code}) — Average: <span class="text-emerald-400">${data.summary.school_average_percentage}%</span> • Pass Rate: <span class="text-indigo-300">${data.summary.pass_rate}%</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-slate-800 text-indigo-300 uppercase">
+                  <th class="py-2 px-3">Rank</th>
+                  <th class="py-2 px-3">Roll</th>
+                  <th class="py-2 px-3">Name</th>
+                  <th class="py-2 px-3">Marks</th>
+                  <th class="py-2 px-3">%</th>
+                  <th class="py-2 px-3">Grade</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800">
+                ${(data.students || []).map(st => `
+                  <tr>
+                    <td class="py-2 px-3 font-bold">#${st.rank}</td>
+                    <td class="py-2 px-3 font-mono">${st.roll_number}</td>
+                    <td class="py-2 px-3 font-semibold text-white">${st.student_name}</td>
+                    <td class="py-2 px-3">${st.total_marks} / ${st.max_total_marks}</td>
+                    <td class="py-2 px-3">${st.percentage}%</td>
+                    <td class="py-2 px-3 font-bold text-emerald-400">${st.grade}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+      } catch (err) {
+        box.innerHTML = `<span class="text-rose-400">${err.message}</span>`;
+      }
+    }
+  </script>
+</body>
+</html>

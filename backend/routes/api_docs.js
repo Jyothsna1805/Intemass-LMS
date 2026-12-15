@@ -73,6 +73,30 @@ const openApiSpec = {
                 responses: { 201: { description: 'Student provisioned in school tenant' } }
             }
         },
+        '/api/v1/students/identify': {
+            post: {
+                tags: ['Students'],
+                summary: 'Identify Student in School Tenant (for Option 2 Exam Portal)',
+                requestBody: {
+                    required: true,
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'object',
+                                properties: {
+                                    email: { type: 'string', example: '1@intemass.com' },
+                                    roll_number: { type: 'string', example: '001' }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    200: { description: 'Verified student object scoped to school tenant' },
+                    404: { description: 'Student not found in school tenant' }
+                }
+            }
+        },
         '/api/v1/assignments': {
             get: {
                 tags: ['Assignments'],
@@ -111,6 +135,19 @@ const openApiSpec = {
                     }
                 },
                 responses: { 201: { description: 'Assignment created' } }
+            }
+        },
+        '/api/v1/assignments/{id}': {
+            get: {
+                tags: ['Assignments'],
+                summary: 'Get Assignment & Exam Questions (Excludes Standard Answers)',
+                parameters: [
+                    { name: 'id', in: 'path', required: true, schema: { type: 'string' } }
+                ],
+                responses: {
+                    200: { description: 'Assignment metadata and ordered exam questions' },
+                    404: { description: 'Assignment not found in school tenant' }
+                }
             }
         },
         '/api/v1/evaluate': {

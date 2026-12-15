@@ -80,6 +80,21 @@ services:
     volumes:
       - app_uploads:/app/backend/uploads
 
+  # =========================================================================
+  # 4. Option 2: Separated School Exam Portal (Isolated Frontend Container)
+  # Connects strictly to Intemass Cloud API (/api/v1) using X-API-Key
+  # =========================================================================
+  school-portal:
+    build:
+      context: ./school-portal
+      dockerfile: Dockerfile
+    container_name: intemass-school-portal
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - app
+
 volumes:
   postgres_data:
     driver: local

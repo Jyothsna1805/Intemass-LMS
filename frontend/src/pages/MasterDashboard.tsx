@@ -273,7 +273,15 @@ export default function MasterDashboard() {
                                     All databases, OCR pipelines, and object storage run exclusively in the Cloud. Schools and external customers connect strictly via tenant-isolated <code className="bg-indigo-900/70 px-1.5 py-0.5 rounded">/api/v1</code> keys.
                                 </p>
                             </div>
-                            <div className="flex items-center gap-3">
+                            <div className="flex flex-wrap items-center gap-3">
+                                <a
+                                    href="/school-portal/"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="px-4 py-2 bg-indigo-500 hover:bg-indigo-400 text-white font-extrabold text-xs rounded-lg inline-flex items-center gap-1.5 transition shadow"
+                                >
+                                    <ExternalLink size={14} /> Open School Exam Portal (Option 2)
+                                </a>
                                 <a
                                     href="/api/docs"
                                     target="_blank"

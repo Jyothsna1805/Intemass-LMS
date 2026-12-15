@@ -282,6 +282,99 @@ router.get('/assignments', authenticateApiKey('read'), async (req, res) => {
     }
 });
 
+// GET /api/v1/assignments/:id - Fetch exam details & questions (excludes standard_answer for exam security)
+router.get('/assignments/:id', authenticateApiKey('read'), async (req, res) => {
+    try {
+        const { schoolId } = req.apiTenant;
+        const { id } = req.params;
+
+        const assignmentRows = await query(
+            `SELECT id, title, instructions, subject, sub_category, due_date, school_id, created_at
+             FROM assignments
+             WHERE id = $1 AND school_id = $2`,
+            [id, schoolId]
+        );
+
+        if (!assignmentRows || assignmentRows.length === 0) {
+            return res.status(404).json({ error: 'ASSIGNMENT_NOT_FOUND', message: 'Assignment not found in your school tenant.' });
+        }
+
+        const assignment = assignmentRows[0];
+
+        let questionRows = await query(
+            `SELECT q.id, q.question_text, q.type, q.subject, q.sub_category,
+                    COALESCE(aq.max_points, q.max_marks, 10) as max_marks
+             FROM questions q
+             JOIN assignment_questions aq ON q.id = aq.question_id
+             WHERE aq.assignment_id = $1`,
+            [id]
+        );
+
+        if ((!questionRows || questionRows.length === 0) && assignment.subject) {
+            questionRows = await query(
+                `SELECT id, question_text, type, subject, sub_category, COALESCE(max_marks, 10) as max_marks
+                 FROM questions
+                 WHERE subject = $1
+                 LIMIT 25`,
+                [assignment.subject]
+            );
+        }
+
+        res.json({
+            school_id: schoolId,
+            assignment,
+            questions: questionRows || []
+        });
+    } catch (err) {
+        res.status(500).json({ error: 'INTERNAL_ERROR', message: err.message });
+    }
+});
+
+// POST /api/v1/students/identify - Verify student membership inside the school tenant for Exam Portal
+router.post('/students/identify', authenticateApiKey('read'), async (req, res) => {
+    try {
+        const { schoolId } = req.apiTenant;
+        const { email, roll_number } = req.body || {};
+
+        if (!email && !roll_number) {
+            return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Provide student email or roll_number.' });
+        }
+
+        let rows;
+        if (email) {
+            rows = await query(
+                `SELECT u.id, u.email, u.school_id, p.full_name, p.roll_number, p.class_name
+                 FROM users u
+                 LEFT JOIN profiles p ON u.id = p.user_id
+                 WHERE LOWER(u.email) = LOWER($1) AND u.school_id = $2 AND u.role = 'student'`,
+                [email.trim(), schoolId]
+            );
+        } else {
+            rows = await query(
+                `SELECT u.id, u.email, u.school_id, p.full_name, p.roll_number, p.class_name
+                 FROM users u
+                 LEFT JOIN profiles p ON u.id = p.user_id
+                 WHERE LOWER(p.roll_number) = LOWER($1) AND u.school_id = $2 AND u.role = 'student'`,
+                [roll_number.trim(), schoolId]
+            );
+        }
+
+        if (!rows || rows.length === 0) {
+            return res.status(404).json({
+                error: 'STUDENT_NOT_IN_SCHOOL',
+                message: 'No student matching this identifier was found in your school tenant.'
+            });
+        }
+
+        res.json({
+            verified: true,
+            student: rows[0]
+        });
+    } catch (err) {
+        res.status(500).json({ error: 'INTERNAL_ERROR', message: err.message });
+    }
+});
+
 router.post('/assignments', authenticateApiKey('write'), async (req, res) => {
     try {
         const { schoolId } = req.apiTenant;
@@ -447,25 +540,55 @@ router.post('/submissions', authenticateApiKey('write'), upload.single('file'), 
         const q = qRows[0] || { standard_answer: '', max_marks: 10, type: 'essay' };
 
         let fileUrl = null;
+        let extractedDiagramUrl = null;
+        let ocrText = null;
+        let topologyJson = null;
+
         if (req.file) {
             const inputPath = path.join(uploadDir, req.file.filename);
+            const extractedFilename = 'extracted_' + req.file.filename;
+            const extractedPath = path.join(uploadDir, extractedFilename);
+            const scriptPath = path.join(__dirname, '..', '..', 'ml_service', 'extract.py');
+            const pyCmd = process.platform === 'win32' ? 'python' : 'python3';
+
+            try {
+                const { stdout } = await execProc(`${pyCmd} "${scriptPath}" "${inputPath}" "${extractedPath}"`);
+                if (stdout.includes('SUCCESS') && fs.existsSync(extractedPath)) {
+                    const diagUpload = await storageService.uploadFile(extractedPath, extractedFilename);
+                    extractedDiagramUrl = diagUpload.url;
+                }
+                const textPath = path.join(uploadDir, extractedFilename.replace(path.extname(extractedFilename), '_text.txt'));
+                if (fs.existsSync(textPath)) {
+                    ocrText = fs.readFileSync(textPath, 'utf8').trim();
+                }
+                const topoPath = path.join(uploadDir, extractedFilename.replace(path.extname(extractedFilename), '_topo.json'));
+                if (fs.existsSync(topoPath)) {
+                    topologyJson = fs.readFileSync(topoPath, 'utf8');
+                }
+            } catch (ocrErr) {
+                console.warn('[v1/submissions] OCR extraction notice:', ocrErr.message);
+            }
+
             const uploaded = await storageService.uploadFile(inputPath, req.file.filename);
             fileUrl = uploaded.url;
         }
 
-        const evaluation = evaluateAnswerText(answer_text || '', q.standard_answer, q.max_marks, q.type);
+        const effectiveAnswer = (ocrText && ocrText.length > 0 ? ocrText : (answer_text || '')).trim();
+        const evaluation = evaluateAnswerText(effectiveAnswer, q.standard_answer, q.max_marks, q.type);
         const submissionId = generateId();
 
         await execute(
-            `INSERT INTO submissions (id, student_id, assignment_id, question_id, answer_text, file_url, marks_awarded, feedback, school_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-            [submissionId, student_id, assignment_id, question_id, answer_text || '', fileUrl, evaluation.marks_awarded, evaluation.feedback, schoolId]
+            `INSERT INTO submissions (id, student_id, assignment_id, question_id, answer_text, file_url, extracted_diagram_url, ocr_text, topology_json, marks_awarded, feedback, school_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+            [submissionId, student_id, assignment_id, question_id, effectiveAnswer, fileUrl, extractedDiagramUrl, ocrText, topologyJson, evaluation.marks_awarded, evaluation.feedback, schoolId]
         );
 
         res.status(201).json({
             submission_id: submissionId,
             school_id: schoolId,
             file_url: fileUrl,
+            extracted_diagram_url: extractedDiagramUrl,
+            ocr_text: ocrText,
             evaluation
         });
     } catch (err) {

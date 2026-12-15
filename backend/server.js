@@ -53,6 +53,7 @@ if (process.env.API_ONLY_MODE === 'true') {
             p === '/api/openapi.json' ||
             p === '/api/health' ||
             p.startsWith('/api/storage/files') ||
+            p.startsWith('/school-portal') ||
             p.startsWith('/api/auth') ||
             p.startsWith('/api/admin');
         if (!allowed) {
@@ -113,6 +114,9 @@ app.get('/api/health', async (req, res) => {
         res.json({ status: 'ok', message: 'INTEMASS LMS Backend is running', db: 'error: ' + e.message });
     }
 });
+
+// Option 2: Separated School Exam Portal (decoupled static client consuming strictly /api/v1)
+app.use('/school-portal', express.static(path.join(__dirname, '..', 'school-portal')));
 
 // Serve the compiled React application directly with no-cache on HTML to prevent stale browser caches
 app.use(express.static(path.join(__dirname, '..', 'frontend', 'dist'), {

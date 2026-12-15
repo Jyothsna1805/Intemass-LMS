@@ -77,6 +77,8 @@ const initDb = async () => {
                 `);
                 await dbInstance.query("UPDATE users SET school_id = 'sch-mf-001' WHERE school_id IS NULL");
                 await dbInstance.query("UPDATE profiles SET school_id = 'sch-mf-001' WHERE school_id IS NULL");
+                await dbInstance.query("UPDATE assignments SET school_id = 'sch-mf-001' WHERE school_id IS NULL");
+                await dbInstance.query("UPDATE submissions SET school_id = 'sch-mf-001' WHERE school_id IS NULL");
             } catch (err) {
                 console.error("Error adding columns:", err);
             }
@@ -172,26 +174,33 @@ const initDb = async () => {
                     } else {
                         console.log("SQLite DB initialized");
                     }
-                    // Safe SQLite migrations for existing lms.db
-                    dbInstance.run("ALTER TABLE questions ADD COLUMN sub_category TEXT DEFAULT 'General'", () => {});
-                    dbInstance.run("ALTER TABLE assignments ADD COLUMN subject TEXT DEFAULT 'General'", () => {});
-                    dbInstance.run("ALTER TABLE assignments ADD COLUMN sub_category TEXT DEFAULT 'General'", () => {});
-                    dbInstance.run("ALTER TABLE users ADD COLUMN school_id TEXT REFERENCES schools(id)", () => {});
-                    dbInstance.run("ALTER TABLE profiles ADD COLUMN school_id TEXT REFERENCES schools(id)", () => {});
-                    dbInstance.run("ALTER TABLE profiles ADD COLUMN class_name TEXT", () => {});
-                    dbInstance.run("ALTER TABLE profiles ADD COLUMN roll_number TEXT", () => {});
-                    dbInstance.run("ALTER TABLE assignments ADD COLUMN school_id TEXT REFERENCES schools(id)", () => {});
-                    dbInstance.run("ALTER TABLE submissions ADD COLUMN school_id TEXT REFERENCES schools(id)", () => {});
+                    // Safe SQLite migrations & default school backfill for existing lms.db
+                    dbInstance.serialize(() => {
+                        dbInstance.run("ALTER TABLE questions ADD COLUMN sub_category TEXT DEFAULT 'General'", () => {});
+                        dbInstance.run("ALTER TABLE questions ADD COLUMN mcq_options_json TEXT", () => {});
+                        dbInstance.run("ALTER TABLE questions ADD COLUMN blank_answers_json TEXT", () => {});
+                        dbInstance.run("ALTER TABLE assignments ADD COLUMN subject TEXT DEFAULT 'General'", () => {});
+                        dbInstance.run("ALTER TABLE assignments ADD COLUMN sub_category TEXT DEFAULT 'General'", () => {});
+                        dbInstance.run("ALTER TABLE users ADD COLUMN school_id TEXT REFERENCES schools(id)", () => {});
+                        dbInstance.run("ALTER TABLE profiles ADD COLUMN school_id TEXT REFERENCES schools(id)", () => {});
+                        dbInstance.run("ALTER TABLE profiles ADD COLUMN class_name TEXT", () => {});
+                        dbInstance.run("ALTER TABLE profiles ADD COLUMN roll_number TEXT", () => {});
+                        dbInstance.run("ALTER TABLE assignments ADD COLUMN school_id TEXT REFERENCES schools(id)", () => {});
+                        dbInstance.run("ALTER TABLE submissions ADD COLUMN school_id TEXT REFERENCES schools(id)", () => {});
 
-                    // Seed default schools
-                    dbInstance.run(
-                        "INSERT OR IGNORE INTO schools(id, name, code, address, contact_email) VALUES ('sch-mf-001', 'MegaForte Academy Singapore', 'MF-SG', '10 Collyer Quay, Ocean Financial Centre, Singapore 049315', 'admin@megaforte.sg')",
-                        () => {}
-                    );
-                    dbInstance.run(
-                        "INSERT OR IGNORE INTO schools(id, name, code, address, contact_email) VALUES ('sch-stj-002', 'St. Jude STEM Institute', 'STJ-01', '45 Science Park Rd, The Capricorn, Singapore 117528', 'office@stjude-stem.edu')",
-                        () => {}
-                    );
+                        dbInstance.run(
+                            "INSERT OR IGNORE INTO schools(id, name, code, address, contact_email) VALUES ('sch-mf-001', 'MegaForte Academy Singapore', 'MF-SG', '10 Collyer Quay, Ocean Financial Centre, Singapore 049315', 'admin@megaforte.sg')",
+                            () => {}
+                        );
+                        dbInstance.run(
+                            "INSERT OR IGNORE INTO schools(id, name, code, address, contact_email) VALUES ('sch-stj-002', 'St. Jude STEM Institute', 'STJ-01', '45 Science Park Rd, The Capricorn, Singapore 117528', 'office@stjude-stem.edu')",
+                            () => {}
+                        );
+                        dbInstance.run("UPDATE users SET school_id = 'sch-mf-001' WHERE school_id IS NULL", () => {});
+                        dbInstance.run("UPDATE profiles SET school_id = 'sch-mf-001' WHERE school_id IS NULL", () => {});
+                        dbInstance.run("UPDATE assignments SET school_id = 'sch-mf-001' WHERE school_id IS NULL", () => {});
+                        dbInstance.run("UPDATE submissions SET school_id = 'sch-mf-001' WHERE school_id IS NULL", () => {});
+                    });
 
                     // Seed student logins in SQLite
                     try {
