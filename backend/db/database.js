@@ -203,6 +203,12 @@ const initDb = async () => {
                         dbInstance.run("ALTER TABLE profiles ADD COLUMN class_name TEXT", () => {});
                         dbInstance.run("ALTER TABLE profiles ADD COLUMN roll_number TEXT", () => {});
                         dbInstance.run("ALTER TABLE assignments ADD COLUMN school_id TEXT", () => {});
+                        dbInstance.run("ALTER TABLE submissions ADD COLUMN extracted_diagram_url TEXT", () => {});
+                        dbInstance.run("ALTER TABLE submissions ADD COLUMN ocr_text TEXT", () => {});
+                        dbInstance.run("ALTER TABLE submissions ADD COLUMN topology_json TEXT", () => {});
+                        dbInstance.run("ALTER TABLE submissions ADD COLUMN reassessment_status TEXT DEFAULT 'none'", () => {});
+                        dbInstance.run("ALTER TABLE submissions ADD COLUMN reassessment_request TEXT", () => {});
+                        dbInstance.run("ALTER TABLE submissions ADD COLUMN reassessment_teacher_comment TEXT", () => {});
                         dbInstance.run("ALTER TABLE submissions ADD COLUMN school_id TEXT", () => {});
 
                         dbInstance.run(
