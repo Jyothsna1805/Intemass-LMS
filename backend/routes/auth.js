@@ -11,6 +11,14 @@ let migratedSchoolColumns = false;
 async function ensureSchoolColumns() {
     if (migratedSchoolColumns || process.env.DB_TYPE !== 'postgres') return;
     try {
+        // Fast path: check if schema already has school_id before running DDL locks
+        await query("SELECT u.school_id, s.id FROM users u, schools s LIMIT 1");
+        migratedSchoolColumns = true;
+        return;
+    } catch (_) {
+        // Fall through to migration only when columns/table are actually missing
+    }
+    try {
         await execute(`
             CREATE TABLE IF NOT EXISTS schools (
                 id TEXT PRIMARY KEY,
