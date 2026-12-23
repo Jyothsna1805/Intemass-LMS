@@ -31,6 +31,7 @@ export default function StudentDashboard() {
     const [assignments, setAssignments] = useState<Assignment[]>([]);
     const [submissions, setSubmissions] = useState<Submission[]>([]);
     const [selectedSubject, setSelectedSubject] = useState('All');
+    const [loading, setLoading] = useState(true);
 
     useEffect(() => {
         const fetchData = async () => {
@@ -43,6 +44,8 @@ export default function StudentDashboard() {
                 setSubmissions(sRes.data);
             } catch (err: unknown) {
                 console.error(err);
+            } finally {
+                setLoading(false);
             }
         };
         fetchData();
@@ -172,7 +175,23 @@ export default function StudentDashboard() {
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {filteredAssignments.map((a: Assignment) => {
+                        {loading ? (
+                            [1, 2, 3].map((n) => (
+                                <div key={n} className="border border-gray-200 rounded-xl p-5 bg-white animate-pulse space-y-4">
+                                    <div className="flex justify-between">
+                                        <div className="h-4 w-20 bg-gray-200 rounded" />
+                                        <div className="h-4 w-16 bg-gray-200 rounded" />
+                                    </div>
+                                    <div className="h-5 w-4/5 bg-gray-200 rounded" />
+                                    <div className="h-4 w-full bg-gray-100 rounded" />
+                                    <div className="pt-3 border-t border-gray-100 flex justify-between">
+                                        <div className="h-4 w-24 bg-gray-200 rounded" />
+                                        <div className="h-7 w-28 bg-gray-200 rounded" />
+                                    </div>
+                                </div>
+                            ))
+                        ) : (
+                        filteredAssignments.map((a: Assignment) => {
                             const assignmentSubs = submissions.filter(s => s.assignment_id === a.id);
                             const sub = assignmentSubs[0];
                             const submittedQuestionIds = new Set(assignmentSubs.map(s => s.question_id).filter(Boolean));
@@ -279,9 +298,10 @@ export default function StudentDashboard() {
                                     </div>
                                 </div>
                             );
-                        })}
+                        })
+                        )}
 
-                        {filteredAssignments.length === 0 && (
+                        {!loading && filteredAssignments.length === 0 && (
                             <div className="col-span-3 border border-dashed border-gray-200 bg-gray-50 rounded-xl p-12 text-center">
                                 <p className="text-gray-400 text-sm font-semibold">No active modules available under this subject.</p>
                             </div>
@@ -297,7 +317,18 @@ export default function StudentDashboard() {
                     </h2>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        {submissions.map((s: Submission) => (
+                        {loading ? (
+                            [1, 2].map((n) => (
+                                <div key={n} className="border border-gray-200 rounded-lg p-4 bg-gray-50 animate-pulse flex justify-between items-center">
+                                    <div className="space-y-2 w-2/3">
+                                        <div className="h-4 w-3/4 bg-gray-200 rounded" />
+                                        <div className="h-3 w-1/2 bg-gray-200 rounded" />
+                                    </div>
+                                    <div className="h-7 w-24 bg-gray-200 rounded" />
+                                </div>
+                            ))
+                        ) : (
+                        submissions.map((s: Submission) => (
                             <div key={s.id} className="border border-gray-200 rounded-lg p-4 flex items-center justify-between hover:shadow-md transition bg-gray-50/70">
                                 <div className="flex items-center gap-3">
                                     <div className="bg-emerald-100 text-emerald-700 p-2.5 rounded-lg">
@@ -326,8 +357,9 @@ export default function StudentDashboard() {
                                     Feedback &gt;
                                 </button>
                             </div>
-                        ))}
-                        {submissions.length === 0 && (
+                        ))
+                        )}
+                        {!loading && submissions.length === 0 && (
                             <div className="col-span-2 p-8 text-center text-gray-400 text-xs font-semibold uppercase tracking-wider border border-dashed border-gray-200 rounded-lg">
                                 You have not submitted any assignments yet. Click on any module above to complete your first test.
                             </div>

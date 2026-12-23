@@ -76,7 +76,46 @@ export default function StudentSavedEssay() {
         }
     };
 
-    if (!submission) return <div className="p-12 text-center text-primary-900 font-black uppercase tracking-widest text-sm">Loading details...</div>;
+    if (!submission) {
+        return (
+            <div className="min-h-screen bg-gray-50 flex flex-col items-center">
+                <nav className="bg-primary-900 px-4 sm:px-6 lg:px-8 shadow-sm w-full">
+                    <div className="flex h-16 items-center justify-between max-w-7xl mx-auto">
+                        <div className="flex-shrink-0 flex items-center gap-2">
+                            <img src="/logo.png" alt="MegaForte" className="h-10 w-10 object-contain bg-white rounded-full shadow-sm" />
+                        </div>
+                        <div className="hidden lg:flex items-center gap-3">
+                            <button
+                                onClick={() => navigate('/student-dashboard')}
+                                className="border border-white/50 text-white px-4 py-1.5 text-sm font-semibold hover:bg-white/10 transition flex items-center gap-1.5"
+                            >
+                                Account ({user ? user.email.split('@')[0] : 'Student'})
+                            </button>
+                            <button onClick={logout} className="bg-green-500 text-white px-4 py-1.5 text-sm font-bold uppercase hover:bg-green-600">SIGNOUT</button>
+                        </div>
+                    </div>
+                </nav>
+                <div className="w-full max-w-5xl py-8 px-4">
+                    <button onClick={() => navigate('/student-dashboard')} className="mb-6 inline-flex items-center text-xs font-bold uppercase tracking-widest text-primary-600 hover:text-primary-800 transition">
+                        <ArrowLeft size={16} className="mr-1" /> Back to Dashboard
+                    </button>
+                    <div className="bg-white w-full shadow-2xl overflow-hidden border border-gray-400 animate-pulse">
+                        <div className="bg-[#483259] text-white px-6 py-4 flex justify-center items-center">
+                            <div className="h-6 w-72 bg-white/25 rounded" />
+                        </div>
+                        <div className="p-8 space-y-6">
+                            <div className="grid grid-cols-7 gap-3">
+                                {[1, 2, 3, 4, 5, 6, 7].map((i) => (
+                                    <div key={i} className="h-20 bg-gray-200 rounded" />
+                                ))}
+                            </div>
+                            <div className="h-5 w-48 bg-gray-200 rounded" />
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    }
 
     const dt = submission.submitted_at ? new Date(submission.submitted_at) : new Date();
     const dateStr = dt.toLocaleDateString('en-GB');
