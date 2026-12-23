@@ -17,6 +17,8 @@ interface Assignment {
 interface Submission {
     id: string;
     assignment_id: string;
+    question_id?: string;
+    question_text?: string;
     marks_awarded: number | null;
     assignment_title: string;
     submitted_at?: string;
@@ -234,13 +236,22 @@ export default function StudentDashboard() {
                                         <span className="text-gray-400 font-medium">Due: {a.due_date || 'No deadline'}</span>
                                         
                                         {isCompleted ? (
-                                            <button
-                                                onClick={() => navigate(`/student/saved/${sub.id}`)}
-                                                className="bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-300 font-bold px-3 py-1.5 rounded flex items-center gap-1 text-[11px] transition"
-                                            >
-                                                <Award className="w-3.5 h-3.5 text-emerald-600" />
-                                                View Score ({sub.marks_awarded ?? '-'})
-                                            </button>
+                                            <div className="flex items-center gap-2">
+                                                <button
+                                                    onClick={() => navigate(`/student/saved/${sub.id}`)}
+                                                    className="bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-300 font-bold px-2.5 py-1.5 rounded flex items-center gap-1 text-[11px] transition"
+                                                >
+                                                    <Award className="w-3.5 h-3.5 text-emerald-600" />
+                                                    Score ({sub.marks_awarded ?? '-'})
+                                                </button>
+                                                <button
+                                                    onClick={() => navigate(`/student/assignment/${a.id}`)}
+                                                    className="bg-primary-700 text-white hover:bg-primary-800 font-bold px-2.5 py-1.5 rounded flex items-center gap-1 text-[11px] transition shadow-sm"
+                                                >
+                                                    Answer All
+                                                    <ArrowRight className="w-3 h-3" />
+                                                </button>
+                                            </div>
                                         ) : (
                                             <button
                                                 onClick={() => navigate(`/student/assignment/${a.id}`)}
@@ -279,7 +290,10 @@ export default function StudentDashboard() {
                                     </div>
                                     <div>
                                         <h4 className="text-sm font-bold text-gray-900">{s.assignment_title}</h4>
-                                        <p className="text-xs text-gray-500 font-medium">
+                                        {s.question_text && (
+                                            <p className="text-[11px] text-gray-600 line-clamp-1 max-w-md mt-0.5">{s.question_text}</p>
+                                        )}
+                                        <p className="text-xs text-gray-500 font-medium mt-0.5">
                                             Score: {s.marks_awarded !== null ? (
                                                 <span className="text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded ml-1">
                                                     {s.marks_awarded} Points

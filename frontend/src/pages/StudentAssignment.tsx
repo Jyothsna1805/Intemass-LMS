@@ -113,6 +113,12 @@ export default function StudentAssignment() {
         } catch (e) {}
     }
 
+    const hasValidAnswer = (qId: string) => {
+        const plain = (answers[qId] || '').replace(/<[^>]*>/g, '').trim();
+        return plain.length > 0 || !!files[qId];
+    };
+    const answeredCount = questions.filter(question => hasValidAnswer(question.id)).length;
+
     return (
         <div className="min-h-screen bg-[#332A4A] flex justify-center py-10 px-4">
             {/* Main Assignment Container (White Paper Interface) */}
@@ -126,11 +132,36 @@ export default function StudentAssignment() {
                         </div>
                         <div className="flex gap-2">Teacher: <span className="font-normal text-gray-600">{assignment.teacher_id || 'System'}</span></div>
                         <div className="flex gap-2 text-center justify-center">Student: <span className="font-normal text-gray-600">{user?.email}</span></div>
-                        <div className="flex gap-2 text-right justify-end pr-8"></div>
+                        <div className="flex gap-2 text-right justify-end pr-8">Answered: <span className="font-bold text-emerald-700">{answeredCount} / {questions.length}</span></div>
 
                         <div className="flex gap-2">Question: <span className="font-normal text-gray-600">4.1.00{currentIndex + 1}</span></div>
                         <div className="flex gap-2 text-center justify-center">Process: <span className="font-normal text-gray-600">{currentIndex + 1} / {questions.length}</span></div>
                         <div className="flex gap-2 text-right justify-end pr-8">Time: <span className="font-normal text-gray-600">{timeElapsed}/{maxTime}</span></div>
+                    </div>
+
+                    {/* Question Switcher Strip (Answer All Questions) */}
+                    <div className="mt-4 pt-3 border-t border-gray-200 flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mr-1">Questions:</span>
+                        {questions.map((question, idx) => {
+                            const isCurrent = idx === currentIndex;
+                            const isAnswered = hasValidAnswer(question.id);
+                            return (
+                                <button
+                                    key={question.id}
+                                    type="button"
+                                    onClick={() => setCurrentIndex(idx)}
+                                    className={`px-2.5 py-1 rounded text-xs font-bold border transition ${
+                                        isCurrent
+                                            ? 'bg-blue-600 text-white border-blue-700 shadow-sm'
+                                            : isAnswered
+                                                ? 'bg-emerald-100 text-emerald-800 border-emerald-400 hover:bg-emerald-200'
+                                                : 'bg-gray-100 text-gray-700 border-gray-300 hover:bg-gray-200'
+                                    }`}
+                                >
+                                    Q{idx + 1}{isAnswered ? ' ✓' : ''}
+                                </button>
+                            );
+                        })}
                     </div>
                 </div>
 
@@ -200,6 +231,7 @@ export default function StudentAssignment() {
                             ) : (
                                 <>
                                     <ReactQuill
+                                        key={q.id}
                                         theme="snow"
                                         value={answers[q.id] || ''}
                                         onChange={handleAnswerChange}

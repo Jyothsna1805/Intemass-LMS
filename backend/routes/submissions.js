@@ -380,17 +380,19 @@ router.get('/student/my_submissions', authenticate, authorize('student'), async 
         let submissions;
         if (process.env.DB_TYPE === 'postgres') {
             submissions = await query(`
-                SELECT s.id, s.assignment_id, s.marks_awarded, s.reassessment_status, a.title as assignment_title
+                SELECT s.id, s.assignment_id, s.question_id, s.marks_awarded, s.reassessment_status, a.title as assignment_title, q.question_text
                 FROM submissions s
                 JOIN assignments a ON s.assignment_id = a.id
+                LEFT JOIN questions q ON s.question_id = q.id
                 WHERE s.student_id = $1
                 ORDER BY s.submitted_at DESC
             `, [req.user.id]);
         } else {
             submissions = await query(`
-                SELECT s.id, s.assignment_id, s.marks_awarded, s.reassessment_status, a.title as assignment_title
+                SELECT s.id, s.assignment_id, s.question_id, s.marks_awarded, s.reassessment_status, a.title as assignment_title, q.question_text
                 FROM submissions s
                 JOIN assignments a ON s.assignment_id = a.id
+                LEFT JOIN questions q ON s.question_id = q.id
                 WHERE s.student_id = ?
                 ORDER BY s.submitted_at DESC
             `, [req.user.id]);
