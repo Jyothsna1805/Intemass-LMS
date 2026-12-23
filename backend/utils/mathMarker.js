@@ -35,8 +35,14 @@ function normalizeText(text) {
         const exp = p1.split('').map(c => SUPER_MAP[c] || c).join('');
         return '10^(' + exp + ')';
     });
+
+    // Preserve exponent caret when digits/letters carry unicode superscripts (e.g. 4² -> 4^2, mL² -> mL^2)
+    s = s.replace(/([a-zA-Z0-9\)])([⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, (match, base, p1) => {
+        const exp = p1.split('').map(c => SUPER_MAP[c] || c).join('');
+        return base + '^' + exp;
+    });
     
-    // Replace remaining individual superscripts
+    // Replace any remaining individual superscripts
     s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]/g, m => SUPER_MAP[m] || m);
 
     // Replace subscripts
@@ -79,6 +85,14 @@ function normalizeMathExpression(expr) {
     return s.trim();
 }
 
+const NON_UNIT_WORDS = new Set([
+    'and', 'or', 'as', 'is', 'are', 'was', 'were', 'to', 'of', 'in', 'at', 'by', 'for', 'from', 'with',
+    'so', 'that', 'this', 'the', 'rd', 'nd', 'th', 'st', 'mark', 'marks', 'point', 'points', 'step',
+    'excited', 'state', 'states', 'line', 'box', 'd'
+]);
+
+const KNOWN_SI_BASES = new Set(['m', 'j', 'w', 'v', 'a', 'hz', 's', 'g', 'n', 't', 'f', 'h', 'ohm', 'ev', 'mol', 'k', 'c', 'pa', 'l']);
+
 function extractQuantities(text) {
     if (!text) return [];
     const s = normalizeText(text);
@@ -86,28 +100,34 @@ function extractQuantities(text) {
     const maskedSpans = [];
 
     // 1. Scientific notation with 10^exp or *10^exp
-    const sciRegex = /([-+]?[0-9]*\.?[0-9]+)?\s*(?:\*|x)?\s*10\^\(?([-+]?[0-9]+)\)?\s*([a-zA-ZΩµÅ%°][a-zA-Z0-9_\/°\-\^]*|\b)/gi;
+    const sciRegex = /([-+]?[0-9]*\.?[0-9]+)?\s*(?:\*|x)?\s*10\^\(?([-+]?[0-9]+)\)?(?:\^[0-9]+)?\s*([a-zA-ZΩµÅ%°][a-zA-Z0-9_\/°\-\^]*)?/gi;
     let m;
     while ((m = sciRegex.exec(s)) !== null) {
         if (!m[0].trim()) continue;
         const coef = (m[1] !== undefined && m[1] !== '') ? parseFloat(m[1]) : 1.0;
         const exp = parseInt(m[2], 10);
-        const unit = (m[3] || '').trim().toLowerCase();
-        results.push({ value: coef * Math.pow(10, exp), unit, raw: m[0].trim() });
+        let unit = (m[3] || '').trim().toLowerCase();
+        if (NON_UNIT_WORDS.has(unit)) unit = '';
+        results.push({ value: coef * Math.pow(10, exp), unit, raw: m[0].trim(), isScientific: true });
         maskedSpans.push({ start: m.index, end: m.index + m[0].length });
     }
 
-    // 2. Standard numbers or scientific e notation
-    const stdRegex = /([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)\s*([a-zA-ZΩµÅ%°][a-zA-Z0-9_\/°\-\^]*|\b)/g;
+    // 2. Standard numbers (skip ordinals, exponents, and variable coefficients like 8mL^2 or 7h^2)
+    const stdRegex = /(?<![a-zA-Z0-9_\^])([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)\s*([a-zA-ZΩµÅ%°][a-zA-Z0-9_\/°\-\^]*)?/g;
     while ((m = stdRegex.exec(s)) !== null) {
         const start = m.index;
         const end = m.index + m[0].length;
         const overlaps = maskedSpans.some(span => start < span.end && end > span.start);
         if (!overlaps) {
+            // Skip if directly followed by exponent caret or ordinal/algebraic token glued without space
+            const trailingChar = s[end] || '';
+            if (trailingChar === '^') continue;
             const val = parseFloat(m[1]);
-            const unit = (m[2] || '').trim().toLowerCase();
+            let unit = (m[2] || '').trim().toLowerCase();
+            if (/^(st|nd|rd|th)$/i.test(unit) || /^(ml\^?2|h\^?2\/?|dv)$/i.test(unit)) continue;
+            if (NON_UNIT_WORDS.has(unit)) unit = '';
             if (!isNaN(val)) {
-                results.push({ value: val, unit, raw: m[0].trim() });
+                results.push({ value: val, unit, raw: m[0].trim(), isScientific: /[eE]/.test(m[1]) });
             }
         }
     }
@@ -121,11 +141,11 @@ function toBaseUnit(val, unit) {
     
     // Distance
     if (u === 'nm') { factor = 1e-9; u = 'm'; }
-    else if (u === 'um' || u === 'µm' || u === 'u' || u === 'micrometer') { factor = 1e-6; u = 'm'; }
+    else if (u === 'um' || u === 'µm' || u === 'micrometer') { factor = 1e-6; u = 'm'; }
     else if (u === 'pm') { factor = 1e-12; u = 'm'; }
     else if (u === 'cm') { factor = 1e-2; u = 'm'; }
     else if (u === 'mm') { factor = 1e-3; u = 'm'; }
-    else if (u === 'å' || u === 'angstrom' || u === 'a') { factor = 1e-10; u = 'm'; }
+    else if (u === 'å' || u === 'angstrom') { factor = 1e-10; u = 'm'; }
     
     // Energy
     else if (u === 'mev') { factor = 1.60218e-13; u = 'j'; }
@@ -150,12 +170,12 @@ function toBaseUnit(val, unit) {
     // Magnetic field
     else if (u === 't' || u === 'tesla') { factor = 1; u = 't'; }
     
-    // Standard engineering prefixes
-    else if (u.startsWith('k') && u.length > 1) { factor = 1e3; u = u.slice(1); }
-    else if (u.startsWith('m') && u !== 'm' && u.length > 1) { factor = 1e-3; u = u.slice(1); }
-    else if (u.startsWith('u') && u.length > 1) { factor = 1e-6; u = u.slice(1); }
-    else if (u.startsWith('n') && u.length > 1) { factor = 1e-9; u = u.slice(1); }
-    else if (u.startsWith('p') && u.length > 1) { factor = 1e-12; u = u.slice(1); }
+    // Standard engineering prefixes ONLY when remainder is a real SI base unit
+    else if (u.startsWith('k') && KNOWN_SI_BASES.has(u.slice(1))) { factor = 1e3; u = u.slice(1); }
+    else if (u.startsWith('m') && KNOWN_SI_BASES.has(u.slice(1))) { factor = 1e-3; u = u.slice(1); }
+    else if (u.startsWith('u') && KNOWN_SI_BASES.has(u.slice(1))) { factor = 1e-6; u = u.slice(1); }
+    else if (u.startsWith('n') && KNOWN_SI_BASES.has(u.slice(1))) { factor = 1e-9; u = u.slice(1); }
+    else if (u.startsWith('p') && KNOWN_SI_BASES.has(u.slice(1))) { factor = 1e-12; u = u.slice(1); }
     
     return { baseVal: val * factor, baseUnit: u };
 }
@@ -163,13 +183,27 @@ function toBaseUnit(val, unit) {
 function matchQuantity(q1, q2, tolerance = 0.08) {
     const b1 = toBaseUnit(q1.value, q1.unit);
     const b2 = toBaseUnit(q2.value, q2.unit);
-    
+
+    // Zero must never match a non-zero physical constant (fixes 0 matching 6.6e-34 via floor)
+    if (b1.baseVal === 0 && b2.baseVal === 0) {
+        return (!b1.baseUnit || !b2.baseUnit || b1.baseUnit === b2.baseUnit);
+    }
+    if (b1.baseVal === 0 || b2.baseVal === 0) {
+        return false;
+    }
+
+    // Check sign agreement
+    if ((b1.baseVal < 0) !== (b2.baseVal < 0)) {
+        return false;
+    }
+
     if (b1.baseUnit && b2.baseUnit && b1.baseUnit !== b2.baseUnit) {
         return false;
     }
-    if (b1.baseVal === 0 && b2.baseVal === 0) return true;
+
     const diff = Math.abs(b1.baseVal - b2.baseVal);
-    const maxVal = Math.max(Math.abs(b1.baseVal), Math.abs(b2.baseVal), 1e-30);
+    const maxVal = Math.max(Math.abs(b1.baseVal), Math.abs(b2.baseVal));
+    if (maxVal === 0) return false;
     return (diff / maxVal) <= tolerance;
 }
 
@@ -311,10 +345,15 @@ function evaluateSingleCheckpoint(studentAnswer, cp, studentQuantities, studentE
 
     // 1. Numerical match with unit & tolerance
     let quantityMatchCount = 0;
+    const significantCpQuantities = [];
     if (cpQuantities.length > 0) {
         for (const cpQ of cpQuantities) {
-            // Ignore trivial dimensionless single digits like 2, 3 unless they have units or decimals
-            if (Math.abs(cpQ.value) >= 10 || Math.abs(cpQ.value) <= 0.1 || cpQ.unit || String(cpQ.value).includes('.')) {
+            // Only test meaningful quantities: non-zero values >= 10, decimals, scientific values, or values with real units.
+            // Allow 0 only when the checkpoint explicitly asserts "= 0".
+            const isExplicitZero = cpQ.value === 0 && /=\s*0\b/.test(cpText);
+            const isSignificant = (cpQ.value !== 0 && (Math.abs(cpQ.value) >= 10 || cpQ.isScientific || cpQ.unit || String(cpQ.value).includes('.'))) || isExplicitZero;
+            if (isSignificant) {
+                significantCpQuantities.push(cpQ);
                 const found = studentQuantities.some(stuQ => matchQuantity(stuQ, cpQ));
                 if (found) quantityMatchCount++;
             }
@@ -411,7 +450,7 @@ function evaluateSingleCheckpoint(studentAnswer, cp, studentQuantities, studentE
         earned = cp.allocatedMarks;
         status = 'VERIFIED';
         reason = `Key physical concepts and explanation verified.`;
-    } else if (quantityMatchCount > 0) {
+    } else if (quantityMatchCount > 0 && (tokenRatio >= 0.25 || bestSim >= 0.35 || eqMatchCount > 0 || (significantCpQuantities.length > 0 && quantityMatchCount === significantCpQuantities.length))) {
         earned = cp.allocatedMarks;
         status = 'VERIFIED';
         reason = `Numerical step result verified.`;

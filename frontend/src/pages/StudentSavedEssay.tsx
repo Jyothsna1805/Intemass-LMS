@@ -134,12 +134,11 @@ export default function StudentSavedEssay() {
     const rawStudentText = submission.ocr_text ? submission.ocr_text : stripHtml(submission.answer_text || '');
     const standardText = stripHtml(submission.standard_answer || '');
     
-    // Split intelligently: If the teacher used numbered points, strictly split by numbers.
-    // If no numbers, but they used "(X marks)" indicators, split after those.
-    // Otherwise, fallback to splitting by newlines.
+    // Split intelligently: Only split numbered points at the start of a line (avoid splitting on "n = 3.\n").
+    // If no line-leading numbers, split after "(X marks)" indicators, otherwise split by newlines.
     let splitRegex = /\n+/g;
-    if (/\b\d+\.\s/.test(standardText)) {
-        splitRegex = /(?=\b\d+\.\s)/g;
+    if (/^\s*\d+\.\s/m.test(standardText)) {
+        splitRegex = /(?=^\s*\d+\.\s)/gm;
     } else if (/\(\d+\s*marks?\)/i.test(standardText)) {
         splitRegex = /(?<=\(\d+\s*marks?\))\s*/ig;
     }
