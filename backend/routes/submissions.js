@@ -389,13 +389,55 @@ router.post('/batch-mark-question', authenticate, authorize(['teacher', 'master'
     }
 });
 
+// Shared HTML stripper & auto-grade reconciler so legacy unreviewed submissions match fixed rubric accuracy
+const stripHtmlClean = (str) => {
+    if (!str) return '';
+    return String(str)
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, '\n\n')
+        .replace(/<\/?(?:p|b|i|u|br|strong|em|ul|li|ol|div|span|h[1-6]|tr|td|th|table|tbody|thead)[^>]*>/gi, ' ')
+        .trim();
+};
+
+async function reconcileAutoGradedRow(row) {
+    if (!row || row.marked_by || (row.reassessment_status && row.reassessment_status !== 'none')) {
+        return row;
+    }
+    if (row.question_type && ['mcq', 'fill_blank'].includes(row.question_type)) {
+        return row;
+    }
+    const rawStu = row.ocr_text ? String(row.ocr_text).trim() : String(row.answer_text || '').trim();
+    const stuClean = stripHtmlClean(rawStu);
+    const stdClean = stripHtmlClean(row.standard_answer || '');
+    if (!stuClean || !stdClean) return row;
+
+    try {
+        const mathMarker = require('../utils/mathMarker');
+        const qMax = row.max_marks || 5;
+        const evalResult = mathMarker.gradeAnswer(stuClean, stdClean, qMax, { questionId: row.question_id });
+        if (evalResult && typeof evalResult.marksAwarded === 'number' && evalResult.marksAwarded !== Number(row.marks_awarded)) {
+            row.marks_awarded = evalResult.marksAwarded;
+            row.feedback = evalResult.feedback || row.feedback;
+            if (process.env.DB_TYPE === 'postgres') {
+                await execute("UPDATE submissions SET marks_awarded = $1, feedback = $2 WHERE id = $3", [row.marks_awarded, row.feedback, row.id]);
+            } else {
+                await execute("UPDATE submissions SET marks_awarded = ?, feedback = ? WHERE id = ?", [row.marks_awarded, row.feedback, row.id]);
+            }
+        }
+    } catch (e) {
+        console.warn('Reconcile warning:', e.message);
+    }
+    return row;
+}
+
 // Get student's own submissions
 router.get('/student/my_submissions', authenticate, authorize('student'), async (req, res) => {
     try {
         let submissions;
         if (process.env.DB_TYPE === 'postgres') {
             submissions = await query(`
-                SELECT s.id, s.assignment_id, s.question_id, s.answer_text, s.file_url, s.ocr_text, s.marks_awarded, s.reassessment_status, a.title as assignment_title, q.question_text
+                SELECT s.id, s.assignment_id, s.question_id, s.answer_text, s.file_url, s.ocr_text, s.marks_awarded, s.marked_by, s.reassessment_status, s.feedback,
+                       a.title as assignment_title, q.question_text, q.standard_answer, q.type as question_type, q.max_marks
                 FROM submissions s
                 JOIN assignments a ON s.assignment_id = a.id
                 LEFT JOIN questions q ON s.question_id = q.id
@@ -404,7 +446,8 @@ router.get('/student/my_submissions', authenticate, authorize('student'), async 
             `, [req.user.id]);
         } else {
             submissions = await query(`
-                SELECT s.id, s.assignment_id, s.question_id, s.answer_text, s.file_url, s.ocr_text, s.marks_awarded, s.reassessment_status, a.title as assignment_title, q.question_text
+                SELECT s.id, s.assignment_id, s.question_id, s.answer_text, s.file_url, s.ocr_text, s.marks_awarded, s.marked_by, s.reassessment_status, s.feedback,
+                       a.title as assignment_title, q.question_text, q.standard_answer, q.type as question_type, q.max_marks
                 FROM submissions s
                 JOIN assignments a ON s.assignment_id = a.id
                 LEFT JOIN questions q ON s.question_id = q.id
@@ -412,6 +455,7 @@ router.get('/student/my_submissions', authenticate, authorize('student'), async 
                 ORDER BY s.submitted_at DESC
             `, [req.user.id]);
         }
+        await Promise.all((submissions || []).map(reconcileAutoGradedRow));
         res.json(submissions);
     } catch (error) {
         console.error("Error fetching student submissions:", error);
@@ -510,7 +554,7 @@ router.get('/:id', authenticate, async (req, res) => {
         let submissionRows;
         if (process.env.DB_TYPE === 'postgres') {
             submissionRows = await query(`
-                SELECT s.*, COALESCE(p.full_name, 'Student') as student_name, q.question_text, q.standard_answer, q.max_marks, s.topology_json, a.title as assignment_title
+                SELECT s.*, COALESCE(p.full_name, 'Student') as student_name, q.question_text, q.standard_answer, q.type as question_type, q.max_marks, s.topology_json, a.title as assignment_title
                 FROM submissions s
                 LEFT JOIN profiles p ON s.student_id = p.user_id
                 JOIN questions q ON s.question_id = q.id 
@@ -519,7 +563,7 @@ router.get('/:id', authenticate, async (req, res) => {
             `, [id]);
         } else {
             submissionRows = await query(`
-                SELECT s.*, COALESCE(p.full_name, 'Student') as student_name, q.question_text, q.standard_answer, q.max_marks, s.topology_json, a.title as assignment_title
+                SELECT s.*, COALESCE(p.full_name, 'Student') as student_name, q.question_text, q.standard_answer, q.type as question_type, q.max_marks, s.topology_json, a.title as assignment_title
                 FROM submissions s
                 LEFT JOIN profiles p ON s.student_id = p.user_id
                 JOIN questions q ON s.question_id = q.id 
@@ -537,6 +581,7 @@ router.get('/:id', authenticate, async (req, res) => {
             return res.status(403).json({ error: 'Forbidden' });
         }
 
+        await reconcileAutoGradedRow(submissionRows[0]);
         res.json(submissionRows[0]);
     } catch (error) {
         console.error("Error retrieving submission:", error);
