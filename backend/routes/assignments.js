@@ -10,20 +10,25 @@ const generateId = () => crypto.randomUUID();
 // Get assignments - School-scoped query
 router.get('/', authenticate, async (req, res) => {
     try {
-        let sql = "SELECT * FROM assignments";
+        let sql = `
+            SELECT a.*,
+                   (SELECT COUNT(*) FROM assignment_questions aq JOIN questions q ON aq.question_id = q.id
+                    WHERE aq.assignment_id = a.id AND (q.subject = a.subject OR a.subject IS NULL)) as question_count
+            FROM assignments a
+        `;
         const params = [];
 
         // Strict multi-tenant isolation: if not master admin, only show assignments for the user's school
         if (req.user && req.user.role !== 'master') {
             const userSchoolId = req.user.school_id || 'sch-mf-001';
-            sql += " WHERE school_id = $1 OR school_id IS NULL";
+            sql += " WHERE a.school_id = $1 OR a.school_id IS NULL";
             params.push(userSchoolId);
         } else if (req.query.school_id) {
-            sql += " WHERE school_id = $1";
+            sql += " WHERE a.school_id = $1";
             params.push(req.query.school_id);
         }
 
-        sql += " ORDER BY created_at DESC";
+        sql += " ORDER BY a.created_at DESC";
         const assignments = await query(sql, params);
         res.json(assignments || []);
     } catch (error) {

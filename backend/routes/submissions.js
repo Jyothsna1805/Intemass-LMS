@@ -109,6 +109,21 @@ router.post('/', authenticate, authorize('student'), upload.single('file'), asyn
         return res.status(400).json({ error: 'Assignment ID and Question ID are required' });
     }
 
+    // Prevent duplicate/re-editing once a question has already been submitted by this student
+    try {
+        const existingRows = await query(
+            "SELECT id FROM submissions WHERE student_id = $1 AND assignment_id = $2 AND question_id = $3",
+            [req.user.id, assignmentId, questionId]
+        );
+        if (existingRows && existingRows.length > 0) {
+            return res.status(409).json({
+                error: 'Question already submitted. You cannot edit or submit it again.'
+            });
+        }
+    } catch (dupErr) {
+        console.error('Duplicate check error:', dupErr);
+    }
+
     const fileUrl = file ? `/uploads/${file.filename}` : null;
     let extractedUrl = null;
     let ocrText = null;
@@ -380,7 +395,7 @@ router.get('/student/my_submissions', authenticate, authorize('student'), async 
         let submissions;
         if (process.env.DB_TYPE === 'postgres') {
             submissions = await query(`
-                SELECT s.id, s.assignment_id, s.question_id, s.marks_awarded, s.reassessment_status, a.title as assignment_title, q.question_text
+                SELECT s.id, s.assignment_id, s.question_id, s.answer_text, s.file_url, s.ocr_text, s.marks_awarded, s.reassessment_status, a.title as assignment_title, q.question_text
                 FROM submissions s
                 JOIN assignments a ON s.assignment_id = a.id
                 LEFT JOIN questions q ON s.question_id = q.id
@@ -389,7 +404,7 @@ router.get('/student/my_submissions', authenticate, authorize('student'), async 
             `, [req.user.id]);
         } else {
             submissions = await query(`
-                SELECT s.id, s.assignment_id, s.question_id, s.marks_awarded, s.reassessment_status, a.title as assignment_title, q.question_text
+                SELECT s.id, s.assignment_id, s.question_id, s.answer_text, s.file_url, s.ocr_text, s.marks_awarded, s.reassessment_status, a.title as assignment_title, q.question_text
                 FROM submissions s
                 JOIN assignments a ON s.assignment_id = a.id
                 LEFT JOIN questions q ON s.question_id = q.id

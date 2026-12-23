@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../utils/api';
 import { useAuth } from '../context/AuthContext';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Lock, Award } from 'lucide-react';
 import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
 
@@ -14,6 +14,14 @@ interface Question {
     mcq_options_json?: any;
     blank_answers_json?: any;
 }
+interface SubmittedQuestionRecord {
+    id: string;
+    question_id: string;
+    answer_text?: string;
+    ocr_text?: string;
+    file_url?: string;
+    marks_awarded: number | null;
+}
 interface Assignment { id: string; title: string; instructions: string; questions: Question[]; teacher_id?: string; }
 
 export default function StudentAssignment() {
@@ -24,6 +32,7 @@ export default function StudentAssignment() {
     const [assignment, setAssignment] = useState<Assignment | null>(null);
     const [answers, setAnswers] = useState<Record<string, string>>({});
     const [files, setFiles] = useState<Record<string, File | null>>({});
+    const [submittedQuestions, setSubmittedQuestions] = useState<Record<string, SubmittedQuestionRecord>>({});
     const [currentIndex, setCurrentIndex] = useState(0);
     const [submitting, setSubmitting] = useState(false);
 
@@ -34,7 +43,11 @@ export default function StudentAssignment() {
     useEffect(() => {
         const fetchAssignment = async () => {
             try {
-                const res = await api.get(`/assignments/${id}`);
+                const [res, subsRes] = await Promise.all([
+                    api.get(`/assignments/${id}`),
+                    api.get('/submissions/student/my_submissions').catch(() => ({ data: [] }))
+                ]);
+
                 const extractQNum = (text: string) => {
                     const match = (text || '').match(/^Q\s*(\d+)/i) || (text || '').match(/^Question\s*(\d+)/i) || (text || '').match(/^(\d+)\./i);
                     return match ? parseInt(match[1], 10) : 999;
@@ -42,12 +55,35 @@ export default function StudentAssignment() {
                 const sortedQuestions = (res.data.questions || []).sort((a: Question, b: Question) => 
                     extractQNum(a.question_text) - extractQNum(b.question_text)
                 );
+
+                // Map previously submitted questions for this assignment so they are strictly locked
+                const subMap: Record<string, SubmittedQuestionRecord> = {};
+                (subsRes.data || []).forEach((s: any) => {
+                    if (s.assignment_id === id && s.question_id) {
+                        subMap[s.question_id] = {
+                            id: s.id,
+                            question_id: s.question_id,
+                            answer_text: s.answer_text,
+                            ocr_text: s.ocr_text,
+                            file_url: s.file_url,
+                            marks_awarded: s.marks_awarded
+                        };
+                    }
+                });
+                setSubmittedQuestions(subMap);
+
                 setAssignment({ ...res.data, questions: sortedQuestions });
                 const initialAnswers: Record<string, string> = {};
                 sortedQuestions.forEach((q: Question) => {
                     initialAnswers[q.id] = '';
                 });
                 setAnswers(initialAnswers);
+
+                // Jump automatically to the first unsubmitted question
+                const firstUnsubmittedIdx = sortedQuestions.findIndex((q: Question) => !subMap[q.id]);
+                if (firstUnsubmittedIdx >= 0) {
+                    setCurrentIndex(firstUnsubmittedIdx);
+                }
             } catch (err) {
                 console.error(err);
             }
@@ -62,12 +98,21 @@ export default function StudentAssignment() {
 
     const handleSubmit = async () => {
         if (!assignment || submitting) return;
+        const pendingEntries = Object.entries(answers).filter(([qId, text]) => {
+            if (submittedQuestions[qId]) return false; // Never re-submit locked questions
+            const plain = (text || '').replace(/<[^>]*>/g, '').trim();
+            return plain.length > 0 || !!files[qId];
+        });
+
+        if (pendingEntries.length === 0) {
+            alert('Please answer at least one unsubmitted question before submitting.');
+            return;
+        }
+
         setSubmitting(true);
         try {
-            const promises = Object.entries(answers).map(([qId, text]) => {
+            const promises = pendingEntries.map(([qId, text]) => {
                 const file = files[qId];
-                if (text.trim() === '' && !file) return Promise.resolve();
-
                 const formData = new FormData();
                 formData.append('assignmentId', id);
                 formData.append('questionId', qId);
@@ -114,10 +159,18 @@ export default function StudentAssignment() {
     }
 
     const hasValidAnswer = (qId: string) => {
+        if (submittedQuestions[qId]) return true;
         const plain = (answers[qId] || '').replace(/<[^>]*>/g, '').trim();
         return plain.length > 0 || !!files[qId];
     };
     const answeredCount = questions.filter(question => hasValidAnswer(question.id)).length;
+    const lockedSubmission = submittedQuestions[q.id] || null;
+    const hasUnsavedDraft = questions.some(question => {
+        if (submittedQuestions[question.id]) return false;
+        const plain = (answers[question.id] || '').replace(/<[^>]*>/g, '').trim();
+        return plain.length > 0 || !!files[question.id];
+    });
+    const allSubmitted = questions.length > 0 && questions.every(question => !!submittedQuestions[question.id]);
 
     return (
         <div className="min-h-screen bg-[#332A4A] flex justify-center py-10 px-4">
@@ -144,21 +197,25 @@ export default function StudentAssignment() {
                         <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mr-1">Questions:</span>
                         {questions.map((question, idx) => {
                             const isCurrent = idx === currentIndex;
+                            const isLocked = !!submittedQuestions[question.id];
                             const isAnswered = hasValidAnswer(question.id);
                             return (
                                 <button
                                     key={question.id}
                                     type="button"
                                     onClick={() => setCurrentIndex(idx)}
-                                    className={`px-2.5 py-1 rounded text-xs font-bold border transition ${
+                                    className={`px-2.5 py-1 rounded text-xs font-bold border transition inline-flex items-center gap-1 ${
                                         isCurrent
                                             ? 'bg-blue-600 text-white border-blue-700 shadow-sm'
-                                            : isAnswered
-                                                ? 'bg-emerald-100 text-emerald-800 border-emerald-400 hover:bg-emerald-200'
-                                                : 'bg-gray-100 text-gray-700 border-gray-300 hover:bg-gray-200'
+                                            : isLocked
+                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-300 opacity-85'
+                                                : isAnswered
+                                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-400 hover:bg-emerald-200'
+                                                    : 'bg-gray-100 text-gray-700 border-gray-300 hover:bg-gray-200'
                                     }`}
                                 >
-                                    Q{idx + 1}{isAnswered ? ' ✓' : ''}
+                                    <span>Q{idx + 1}</span>
+                                    {isLocked ? <Lock size={11} /> : isAnswered ? <span>✓</span> : null}
                                 </button>
                             );
                         })}
@@ -180,7 +237,45 @@ export default function StudentAssignment() {
 
                         {/* Interactive Answering UI */}
                         <div className="flex-1 bg-white flex flex-col overflow-hidden relative p-6">
-                            {q.type === 'mcq' ? (
+                            {lockedSubmission ? (
+                                <div className="flex-1 flex flex-col justify-between bg-emerald-50/40 border-2 border-emerald-300 rounded-xl p-6 space-y-4">
+                                    <div className="space-y-4">
+                                        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-emerald-200">
+                                            <div className="flex items-center gap-2 text-emerald-800 font-extrabold text-sm">
+                                                <Lock size={16} />
+                                                <span>Answer Already Submitted &amp; Locked</span>
+                                            </div>
+                                            <span className="bg-emerald-600 text-white text-xs font-bold px-3 py-1 rounded-full">
+                                                Score: {lockedSubmission.marks_awarded !== null ? `${lockedSubmission.marks_awarded} Marks` : 'Submitted'}
+                                            </span>
+                                        </div>
+
+                                        <p className="text-xs text-emerald-900 font-medium">
+                                            You cannot edit or write this answer again after submission. Use the question tabs above or <strong>Next &gt;</strong> to answer remaining questions.
+                                        </p>
+
+                                        <div className="bg-white border border-gray-200 rounded-lg p-4 text-sm text-gray-800 max-h-56 overflow-y-auto">
+                                            <div className="text-[11px] font-bold uppercase text-gray-400 mb-2">Your Submitted Answer:</div>
+                                            {lockedSubmission.ocr_text ? (
+                                                <p className="whitespace-pre-wrap">{lockedSubmission.ocr_text}</p>
+                                            ) : (
+                                                <div dangerouslySetInnerHTML={{ __html: lockedSubmission.answer_text || '<span class="text-gray-400 italic">Submitted via attachment</span>' }} />
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="flex justify-end">
+                                        <button
+                                            type="button"
+                                            onClick={() => navigate(`/student/saved/${lockedSubmission.id}`)}
+                                            className="bg-[#2D1B42] hover:bg-purple-900 text-white text-xs font-bold uppercase tracking-wider px-5 py-2.5 rounded shadow inline-flex items-center gap-2 transition"
+                                        >
+                                            <Award size={15} />
+                                            View Colored Feedback Report
+                                        </button>
+                                    </div>
+                                </div>
+                            ) : q.type === 'mcq' ? (
                                 <div className="space-y-3">
                                     <p className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-4">Select the correct option:</p>
                                     {mcqOptions.length > 0 ? (
@@ -253,7 +348,11 @@ export default function StudentAssignment() {
                             Possible Diagrams
                         </div>
                         <div className="flex-1 p-4 flex flex-col justify-start items-center overflow-y-auto">
-                            {files[q.id] ? (
+                            {lockedSubmission ? (
+                                <div className="text-center w-full bg-white p-3 border border-emerald-400 rounded text-xs text-emerald-800 font-semibold">
+                                    {lockedSubmission.file_url ? 'Diagram submitted (Locked)' : 'Question locked'}
+                                </div>
+                            ) : files[q.id] ? (
                                 <div className="text-center">
                                     <p className="text-xs font-bold text-green-600 mb-2">Selected Diagram Attached!</p>
                                     <div className="w-full bg-white p-2 border border-green-500 shadow-sm truncate text-xs">
@@ -312,13 +411,14 @@ export default function StudentAssignment() {
                     <div className="absolute right-4">
                         <button
                             onClick={handleSubmit}
-                            disabled={submitting}
-                            className={`px-8 py-1.5 text-sm border-b-2 ${currentIndex === questions.length - 1 || Object.keys(answers).length > 0
+                            disabled={submitting || !hasUnsavedDraft}
+                            className={`px-8 py-1.5 text-sm border-b-2 ${
+                                hasUnsavedDraft
                                     ? 'bg-[#28a745] border-green-800 text-white cursor-pointer hover:bg-green-600'
                                     : 'bg-gray-400 border-gray-500 text-gray-200 cursor-not-allowed'
-                                }`}
+                            }`}
                         >
-                            {submitting ? 'Sending...' : 'Submit'}
+                            {submitting ? 'Sending...' : allSubmitted ? 'All Submitted' : 'Submit'}
                         </button>
                     </div>
                 </div>
