@@ -385,34 +385,34 @@ export default function StudentSavedEssay() {
             }
         }
 
-        let segStatus: 'VERIFIED' | 'PARTIAL' | 'NOT_ATTEMPTED' = 'NOT_ATTEMPTED';
-        if (!hasBackendPointEval || anyBackendPointCredited) {
-            if (bestScore >= 0.50 && matchedStatus !== 'NOT_ATTEMPTED') {
-                segStatus = matchedStatus === 'PARTIAL' ? 'PARTIAL' : 'VERIFIED';
-            } else if (bestScore >= 0.55) {
-                segStatus = 'VERIFIED';
-            } else if (bestScore >= 0.30) {
-                segStatus = 'PARTIAL';
-            }
-        }
+        const isMatched =
+            (!hasBackendPointEval || anyBackendPointCredited) &&
+            ((bestScore >= 0.50 && matchedStatus === 'VERIFIED') || bestScore >= 0.55);
 
-        const segColorClass =
-            segStatus === 'VERIFIED'
-                ? 'text-green-600 font-bold'
-                : segStatus === 'PARTIAL'
-                    ? 'text-amber-600 font-bold'
-                    : 'text-red-500 font-bold';
+        const segColorClass = isMatched
+            ? 'text-green-600 font-bold'
+            : 'text-red-500 font-bold italic';
 
         return (
-            <div key={`stu-${segIdx}`} className={`mb-3 text-sm leading-relaxed whitespace-pre-wrap ${segColorClass}`}>
+            <div key={`stu-${segIdx}`} className={`mb-4 text-sm leading-relaxed whitespace-pre-wrap ${segColorClass}`}>
                 {seg}
+                {!isMatched && submission.reassessment_status !== 'requested' && submission.reassessment_status !== 'reviewed' && (
+                    <div className="mt-2 text-xs text-gray-600 font-normal not-italic flex items-center gap-2">
+                        <input
+                            type="checkbox"
+                            id={`reassess-${segIdx}`}
+                            checked={checkedPoints.includes(segIdx)}
+                            onChange={() => handleCheckboxChange(segIdx)}
+                            className="cursor-pointer h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded"
+                        />
+                        <label htmlFor={`reassess-${segIdx}`} className="cursor-pointer">
+                            Request reassessment for this point
+                        </label>
+                    </div>
+                )}
             </div>
         );
     });
-
-    const missedPointsList = pointEvaluationStatuses.filter(
-        p => (studentTokensSet.size > 0 || hasBackendPointEval) && p.status !== 'VERIFIED'
-    );
 
     const maxM = submission.max_marks || 6;
     
@@ -711,55 +711,15 @@ export default function StudentSavedEssay() {
                                 {renderedStandardBlocks}
                             </div>
 
-                            {/* Middle Column: Student Answer (Marked Green / Amber / Red) */}
+                            {/* Middle Column: Student Answer (Green & Red + Reassessment Checkbox) */}
                             <div className="p-4 space-y-4">
                                 <div>
-                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-300 pb-1.5 mb-3">
-                                        <h4 className="font-bold text-gray-700 text-xs uppercase tracking-widest">Student Answer Evaluation</h4>
-                                        <div className="flex items-center gap-3 text-[11px] font-bold">
-                                            <span className="text-green-600">● Correct</span>
-                                            <span className="text-amber-600">● Partial</span>
-                                            <span className="text-red-500">● Incorrect / Missing</span>
-                                        </div>
-                                    </div>
-
                                     {rawStudentText ? (
                                         <div className="mb-6">
                                             {parsedStudentAnswer}
                                         </div>
                                     ) : (
                                         <div className="text-gray-400 text-sm mb-6">No answer provided</div>
-                                    )}
-
-                                    {missedPointsList.length > 0 && (
-                                        <div className="mt-4 pt-3 border-t border-gray-200">
-                                            <h5 className="text-xs font-extrabold uppercase tracking-wider text-red-600 mb-2">
-                                                Missing / Incomplete Rubric Points ({missedPointsList.length})
-                                            </h5>
-                                            <div className="space-y-2.5">
-                                                {missedPointsList.map((pt) => (
-                                                    <div key={`miss-${pt.cpNumber}`} className="text-xs bg-red-50/60 border border-red-200 rounded p-2.5">
-                                                        <div className="font-semibold text-red-700">
-                                                            {pt.para}
-                                                        </div>
-                                                        {submission.reassessment_status !== 'requested' && submission.reassessment_status !== 'reviewed' && (
-                                                            <div className="mt-1.5 text-gray-600 flex items-center gap-2">
-                                                                <input
-                                                                    type="checkbox"
-                                                                    id={`reassess-${pt.idx}`}
-                                                                    checked={checkedPoints.includes(pt.idx)}
-                                                                    onChange={() => handleCheckboxChange(pt.idx)}
-                                                                    className="cursor-pointer h-3.5 w-3.5 text-primary-600 focus:ring-primary-500 border-gray-300 rounded"
-                                                                />
-                                                                <label htmlFor={`reassess-${pt.idx}`} className="cursor-pointer">
-                                                                    Request reassessment for Point {pt.cpNumber}
-                                                                </label>
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </div>
                                     )}
                                     
                                     {/* Reassessment Submission Form */}
