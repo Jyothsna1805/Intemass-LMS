@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../utils/api';
 import { useAuth } from '../context/AuthContext';
-import { ArrowLeft, CheckCircle, Bell, ShoppingCart, Layers, Sparkles } from 'lucide-react';
+import { ArrowLeft, CheckCircle, Bell, ShoppingCart, Layers, Sparkles, Trash2 } from 'lucide-react';
 
 interface Submission { id: string; marks_awarded: number | null; submitted_at: string; student_name: string; question_text: string; }
 
@@ -13,6 +13,17 @@ export default function TeacherSubmissions() {
     const [submissions, setSubmissions] = useState<Submission[]>([]);
     const [assignmentTitle, setAssignmentTitle] = useState('');
     const [loading, setLoading] = useState(true);
+
+    const handleClearSubmission = async (subId: string) => {
+        if (!window.confirm('Clear this student submission so they can write it again?')) return;
+        try {
+            await api.delete(`/submissions/${subId}`);
+            setSubmissions(prev => prev.filter(s => s.id !== subId));
+        } catch (err) {
+            console.error('Failed to clear submission', err);
+            alert('Failed to clear submission.');
+        }
+    };
 
     useEffect(() => {
         const fetchSubmissions = async () => {
@@ -168,9 +179,18 @@ export default function TeacherSubmissions() {
                                             )}
                                         </td>
                                         <td className="relative whitespace-nowrap py-4 pl-3 pr-4 text-right text-xs font-bold sm:pr-6">
-                                            <button onClick={() => navigate(`/teacher/submissions/${submission.id}`)} className="bg-primary-600 text-white px-4 py-2 uppercase tracking-widest hover:bg-primary-700 transition shadow-sm">
-                                                {submission.marks_awarded !== null ? 'Modify Mark' : 'Evaluate'}
-                                            </button>
+                                            <div className="inline-flex items-center gap-2">
+                                                <button onClick={() => navigate(`/teacher/submissions/${submission.id}`)} className="bg-primary-600 text-white px-4 py-2 uppercase tracking-widest hover:bg-primary-700 transition shadow-sm">
+                                                    {submission.marks_awarded !== null ? 'Modify Mark' : 'Evaluate'}
+                                                </button>
+                                                <button
+                                                    onClick={() => handleClearSubmission(submission.id)}
+                                                    title="Clear attempt so student can re-submit"
+                                                    className="bg-red-50 text-red-700 border border-red-200 px-3 py-2 uppercase tracking-widest hover:bg-red-100 transition inline-flex items-center gap-1"
+                                                >
+                                                    <Trash2 size={13} /> Clear
+                                                </button>
+                                            </div>
                                         </td>
                                     </tr>
                                 ))}

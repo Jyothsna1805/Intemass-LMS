@@ -589,5 +589,19 @@ router.get('/:id', authenticate, async (req, res) => {
     }
 });
 
+// Delete / reset a submission (Teacher or Master) so a student can re-attempt
+router.delete('/:id', authenticate, authorize(['teacher', 'master']), async (req, res) => {
+    const { id } = req.params;
+    try {
+        const sql = process.env.DB_TYPE === 'postgres'
+            ? 'DELETE FROM submissions WHERE id = $1'
+            : 'DELETE FROM submissions WHERE id = ?';
+        await execute(sql, [id]);
+        res.json({ message: 'Submission cleared successfully' });
+    } catch (error) {
+        console.error('Error clearing submission:', error);
+        res.status(500).json({ error: 'Internal server error' });
+    }
+});
 
 module.exports = router;
