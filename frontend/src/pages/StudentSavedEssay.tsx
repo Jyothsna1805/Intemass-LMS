@@ -22,11 +22,22 @@ interface SubmissionDetail {
     reassessment_teacher_comment?: string;
 }
 
+interface AssignmentSubmissionTab {
+    id: string;
+    assignment_id: string;
+    question_id: string;
+    question_text: string;
+    marks_awarded: number | null;
+    max_marks?: number;
+    submitted_at?: string;
+}
+
 export default function StudentSavedEssay() {
     const { id } = useParams() as { id: string };
     const navigate = useNavigate();
     const { logout, user } = useAuth();
     const [submission, setSubmission] = useState<SubmissionDetail | null>(null);
+    const [assignmentSubmissions, setAssignmentSubmissions] = useState<AssignmentSubmissionTab[]>([]);
     const [error, setError] = useState('');
     const [showDetailedReport, setShowDetailedReport] = useState(false);
 
@@ -37,9 +48,34 @@ export default function StudentSavedEssay() {
 
     useEffect(() => {
         const fetchSubmission = async () => {
+            setCheckedPoints([]);
+            setReassessmentReason('');
+            setError('');
             try {
                 const res = await api.get(`/submissions/${id}`);
                 setSubmission(res.data);
+
+                try {
+                    const allRes = await api.get('/submissions/student/my_submissions');
+                    const extractQNum = (txt: string) => {
+                        const m = (txt || '').match(/^(?:Question\s*|Q\s*)(\d+)/i);
+                        return m ? parseInt(m[1], 10) : 999;
+                    };
+                    const sameAssignment = (Array.isArray(allRes.data) ? allRes.data : [])
+                        .filter((s: AssignmentSubmissionTab) => s.assignment_id === res.data.assignment_id);
+                    const byQuestion = new Map<string, AssignmentSubmissionTab>();
+                    for (const item of sameAssignment) {
+                        if (!byQuestion.has(item.question_id)) {
+                            byQuestion.set(item.question_id, item);
+                        }
+                    }
+                    const sorted = Array.from(byQuestion.values()).sort(
+                        (a, b) => extractQNum(a.question_text) - extractQNum(b.question_text)
+                    );
+                    setAssignmentSubmissions(sorted);
+                } catch (listErr) {
+                    console.error('Failed to load assignment submission tabs', listErr);
+                }
             } catch (err) {
                 console.error(err);
                 setError('Failed to load essay details.');
@@ -132,65 +168,167 @@ export default function StudentSavedEssay() {
 
     // NLP Sentence Diffing Logic
     const rawStudentText = submission.ocr_text ? submission.ocr_text : stripHtml(submission.answer_text || '');
-    const standardText = stripHtml(submission.standard_answer || '');
-    
-    // Split intelligently: Only split numbered points at the start of a line (avoid splitting on "n = 3.\n").
-    // If no line-leading numbers, split after "(X marks)" indicators, otherwise split by newlines.
-    let splitRegex = /\n+/g;
-    if (/^\s*\d+\.\s/m.test(standardText)) {
-        splitRegex = /(?=^\s*\d+\.\s)/gm;
-    } else if (/\(\d+\s*marks?\)/i.test(standardText)) {
-        splitRegex = /(?<=\(\d+\s*marks?\))\s*/ig;
-    }
-    const stdParagraphs = standardText.split(splitRegex)
-        .map(p => p.trim())
-        .filter(p => p.length > 0 && !p.toLowerCase().includes('here is the standard answer') && !p.toLowerCase().includes('certainly!'));
-    
+    const fullStandardText = stripHtml(submission.standard_answer || '');
+
     const stopWords = new Set(['the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'shall', 'can', 'to', 'of', 'in', 'on', 'at', 'by', 'for', 'with', 'about', 'as', 'into', 'through', 'and', 'or', 'but', 'if', 'then', 'that', 'this', 'it', 'its', 'from', 'here', 'your', 'question', 'requested', 'structured', 'major', 'points']);
     const tokenise = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length > 3 && !stopWords.has(w));
-    
     const studentTokensSet = new Set(tokenise(rawStudentText));
+
+    // Parse backend Point-by-Point Evaluation if present so Green/Amber/Red matches backend score 100%
+    const feedbackStr = typeof submission.feedback === 'string' ? submission.feedback : '';
+    const evalPointStatus = new Map<number, 'VERIFIED' | 'PARTIAL' | 'NOT_ATTEMPTED'>();
+    const evalPointReason = new Map<number, string>();
+    const pointLineRegex = /^(✓|△|✗)\s*Point\s*(\d+)\s*\[[^\]]*\]:\s*(.*)$/gm;
+    let ptMatch;
+    while ((ptMatch = pointLineRegex.exec(feedbackStr)) !== null) {
+        const icon = ptMatch[1];
+        const ptNum = parseInt(ptMatch[2], 10);
+        const tail = ptMatch[3] || '';
+        const arrowIdx = tail.lastIndexOf('->');
+        if (arrowIdx !== -1) {
+            evalPointReason.set(ptNum, tail.slice(arrowIdx + 2).trim());
+        }
+        evalPointStatus.set(
+            ptNum,
+            icon === '✓' ? 'VERIFIED' : (icon === '△' ? 'PARTIAL' : 'NOT_ATTEMPTED')
+        );
+    }
+
+    // Handle OR-option standard answers (e.g. Q9, Q11) by picking the evaluated/attempted branch
+    let standardText = fullStandardText;
+    let matchedOptionLabel: string | null = null;
+    const orOptionMatch = /\n(?:OR option[^\n]*|OR:[^\n]*|--- Alternative \(OR\)[^\n]*)/i.exec(fullStandardText);
+    if (orOptionMatch) {
+        const mainText = fullStandardText.slice(0, orOptionMatch.index).trim();
+        const orText = fullStandardText.slice(orOptionMatch.index + 1).trim();
+        if (/\[Evaluated against OR Option\]/i.test(feedbackStr)) {
+            standardText = orText;
+            matchedOptionLabel = 'OR Option Evaluated';
+        } else if (/\[Evaluated against Main Option\]/i.test(feedbackStr)) {
+            standardText = mainText;
+            matchedOptionLabel = 'Main Option Evaluated';
+        } else {
+            const scoreOverlap = (branchText: string) => {
+                const branchTokens = new Set(tokenise(branchText));
+                if (branchTokens.size === 0 || studentTokensSet.size === 0) return 0;
+                let hits = 0;
+                for (const t of branchTokens) {
+                    if (studentTokensSet.has(t)) hits++;
+                }
+                return hits / branchTokens.size;
+            };
+            const mainOverlap = scoreOverlap(mainText);
+            const orOverlap = scoreOverlap(orText);
+            if (orOverlap > mainOverlap) {
+                standardText = orText;
+                matchedOptionLabel = 'OR Option Evaluated';
+            } else {
+                standardText = mainText;
+                matchedOptionLabel = 'Main Option Evaluated';
+            }
+        }
+    }
+
+    // Parse rubric into section headings + numbered points so headers never dilute point #1 matching
+    type ParsedRubricBlock = { kind: 'heading' | 'point'; text: string };
+    const parsedBlocks: ParsedRubricBlock[] = [];
+    const lines = standardText.split(/\r?\n/);
+    const isNumberedPointLine = /^\s*\d+\.\s/;
+    const isSectionHeadingLine = (line: string) =>
+        /^(?:Main question|OR option|OR:|Construction|Working|Statement|Different forms|Any one application|Derivation|What is |\([a-b]\)\s)/i.test(line)
+        || /\(\d+(?:\s*\+\s*\d+)*\s*marks?(?:,\s*CO\d+)?\)\s*$/i.test(line);
+
+    if (/^\s*\d+\.\s/m.test(standardText)) {
+        for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            if (line.toLowerCase().includes('here is the standard answer') || line.toLowerCase().includes('certainly!')) continue;
+            if (isNumberedPointLine.test(line)) {
+                parsedBlocks.push({ kind: 'point', text: line });
+            } else if (parsedBlocks.length > 0 && parsedBlocks[parsedBlocks.length - 1].kind === 'point' && !isSectionHeadingLine(line)) {
+                parsedBlocks[parsedBlocks.length - 1].text += '\n' + line;
+            } else {
+                parsedBlocks.push({ kind: 'heading', text: line });
+            }
+        }
+    } else {
+        const splitRegex = /\(\d+\s*marks?\)/i.test(standardText)
+            ? /(?<=\(\d+\s*marks?\))\s*/ig
+            : /\n+/g;
+        for (const p of standardText.split(splitRegex)) {
+            const trimmedP = p.trim();
+            if (trimmedP && !trimmedP.toLowerCase().includes('here is the standard answer') && !trimmedP.toLowerCase().includes('certainly!')) {
+                parsedBlocks.push({ kind: 'point', text: trimmedP });
+            }
+        }
+    }
+
+    const stdParagraphs = parsedBlocks.filter(b => b.kind === 'point').map(b => b.text);
     let dynamicMatchCount = 0;
-    const parsedActualAnswer = stdParagraphs.map((para, idx) => {
-        if (!para) return null;
-        
-        const paraTokens = tokenise(para);
-        const uniqueParaTokens = new Set(paraTokens);
-        let matchedUnique = 0;
-        for (const t of uniqueParaTokens) {
-            if (studentTokensSet.has(t)) matchedUnique++;
-        }
-        
-        let baseMatch = uniqueParaTokens.size > 0 ? (matchedUnique / uniqueParaTokens.size) : 0;
-        
-        // Heading Bonus: If the student explicitly started this point (first 40 chars match), they get a massive bonus.
-        // This ensures partially answered points (like a truncated Point 5) are marked green, 
-        // while completely skipped points (like Point 3) fall below the 65% threshold and turn red.
-        const cleanParaString = para.toLowerCase().replace(/[^a-z0-9]/g, '');
-        const cleanStudentString = rawStudentText.toLowerCase().replace(/[^a-z0-9]/g, '');
-        const heading = cleanParaString.substring(0, 35);
-        if (heading.length > 10 && cleanStudentString.includes(heading)) {
-            baseMatch += 0.30;
+    let pointIndexCounter = -1;
+    const parsedActualAnswer = parsedBlocks.map((block, blockIdx) => {
+        if (block.kind === 'heading') {
+            return (
+                <div key={`h-${blockIdx}`} className="mt-4 mb-2 text-[11px] font-extrabold uppercase tracking-wider text-purple-900 bg-purple-50 px-2.5 py-1 rounded border border-purple-200">
+                    {block.text}
+                </div>
+            );
         }
 
-        const isMatchedBool = uniqueParaTokens.size > 0 && baseMatch >= 0.65;
+        const para = block.text;
+        pointIndexCounter++;
+        const idx = pointIndexCounter;
+        const pointNumMatch = para.match(/^\s*(\d+)\.\s/);
+        const cpNumber = pointNumMatch ? parseInt(pointNumMatch[1], 10) : (idx + 1);
+        const backendStatus = evalPointStatus.get(cpNumber);
 
-        if (isMatchedBool) dynamicMatchCount++;
+        let pointStatus: 'VERIFIED' | 'PARTIAL' | 'NOT_ATTEMPTED' = 'NOT_ATTEMPTED';
+        if (backendStatus) {
+            pointStatus = backendStatus;
+        } else {
+            const paraTokens = tokenise(para);
+            const uniqueParaTokens = new Set(paraTokens);
+            let matchedUnique = 0;
+            for (const t of uniqueParaTokens) {
+                if (studentTokensSet.has(t)) matchedUnique++;
+            }
+            let baseMatch = uniqueParaTokens.size > 0 ? (matchedUnique / uniqueParaTokens.size) : 0;
+            const cleanParaString = para.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const cleanStudentString = rawStudentText.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const heading = cleanParaString.substring(0, 35);
+            if (heading.length > 10 && cleanStudentString.includes(heading)) {
+                baseMatch += 0.30;
+            }
+            if (uniqueParaTokens.size > 0 && baseMatch >= 0.65) {
+                pointStatus = 'VERIFIED';
+            }
+        }
 
-        let colorClass = 'text-gray-800'; // Default
-        if (studentTokensSet.size > 0) {
-            if (isMatchedBool) {
+        if (pointStatus === 'VERIFIED') dynamicMatchCount += 1;
+        else if (pointStatus === 'PARTIAL') dynamicMatchCount += 0.5;
+
+        let colorClass = 'text-gray-800';
+        if (studentTokensSet.size > 0 || backendStatus) {
+            if (pointStatus === 'VERIFIED') {
                 colorClass = 'text-green-600 font-bold';
+            } else if (pointStatus === 'PARTIAL') {
+                colorClass = 'text-amber-600 font-bold';
             } else {
                 colorClass = 'text-red-500 font-bold italic';
             }
         }
 
-        const isMissed = studentTokensSet.size > 0 && !isMatchedBool;
+        const isMissed = (studentTokensSet.size > 0 || Boolean(backendStatus)) && pointStatus !== 'VERIFIED';
+        const ptReason = evalPointReason.get(cpNumber);
         
         return (
-            <div key={idx} className={`mb-4 font-semibold text-sm leading-relaxed whitespace-pre-wrap ${colorClass}`}>
+            <div key={`p-${blockIdx}`} className={`mb-4 font-semibold text-sm leading-relaxed whitespace-pre-wrap ${colorClass}`}>
                 {para}
+                {ptReason && (studentTokensSet.size > 0 || backendStatus) && (
+                    <div className="mt-1 text-[11px] font-normal text-gray-500">
+                        [{pointStatus === 'VERIFIED' ? 'Matched' : pointStatus === 'PARTIAL' ? 'Partial' : 'Missing'}: {ptReason}]
+                    </div>
+                )}
                 {isMissed && submission.reassessment_status !== 'requested' && submission.reassessment_status !== 'reviewed' && (
                     <div className="mt-2 text-xs text-gray-600 flex items-center gap-2">
                         <input 
@@ -215,8 +353,10 @@ export default function StudentSavedEssay() {
         : 0;
         
     // Penalty logic for short factual answers with "shotgun guessing"
-    const stdTokensSet = new Set(tokenise(standardText));
     const questionText = stripHtml(submission.question_text || '');
+    const qNumMatch = questionText.match(/^(?:Question\s*|Q\s*)(\d+)/i);
+    const activeQNum = qNumMatch ? parseInt(qNumMatch[1], 10) : null;
+    const stdTokensSet = new Set(tokenise(standardText));
     const questionTokensSet = new Set(tokenise(questionText));
     
     const isShortAnswer = stdTokensSet.size <= 3;
@@ -329,20 +469,64 @@ export default function StudentSavedEssay() {
             </nav>
 
             <div className="w-full max-w-5xl py-8 px-4">
-                <button onClick={() => {
-                    if (showDetailedReport) setShowDetailedReport(false);
-                    else navigate('/student-dashboard');
-                }} className="mb-6 inline-flex items-center text-xs font-bold uppercase tracking-widest text-primary-600 hover:text-primary-800 transition">
-                    <ArrowLeft size={16} className="mr-1" /> {showDetailedReport ? 'Back to Summary' : 'Back to Dashboard'}
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <button onClick={() => {
+                        if (showDetailedReport) setShowDetailedReport(false);
+                        else navigate('/student-dashboard');
+                    }} className="inline-flex items-center text-xs font-bold uppercase tracking-widest text-primary-600 hover:text-primary-800 transition">
+                        <ArrowLeft size={16} className="mr-1" /> {showDetailedReport ? 'Back to Summary' : 'Back to Dashboard'}
+                    </button>
+                    {submission.assignment_id && (
+                        <button
+                            onClick={() => navigate(`/student/assignment/${submission.assignment_id}`)}
+                            className="text-xs font-bold uppercase tracking-wider px-3 py-1.5 rounded bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100 transition"
+                        >
+                            Open Assignment Questions
+                        </button>
+                    )}
+                </div>
+
+                {assignmentSubmissions.length > 1 && (
+                    <div className="mb-4 bg-white border border-gray-300 rounded-md px-4 py-2.5 flex flex-wrap items-center gap-2 shadow-sm">
+                        <span className="text-xs font-bold uppercase tracking-wider text-gray-500 mr-1">
+                            Submitted Questions ({assignmentSubmissions.length}):
+                        </span>
+                        {assignmentSubmissions.map((tab, idx) => {
+                            const plain = stripHtml(tab.question_text || '');
+                            const m = plain.match(/^(?:Question\s*|Q\s*)(\d+)/i);
+                            const qLabel = m ? `Q${m[1]}` : `Q${idx + 1}`;
+                            const isActive = tab.id === id;
+                            const tabScore = tab.marks_awarded !== null && tab.marks_awarded !== undefined ? tab.marks_awarded : 0;
+                            const tabMax = tab.max_marks || maxM;
+                            return (
+                                <button
+                                    key={tab.id}
+                                    onClick={() => navigate(`/student/saved/${tab.id}`)}
+                                    className={`px-3 py-1 rounded text-xs font-bold transition border ${
+                                        isActive
+                                            ? 'bg-[#483259] text-white border-[#483259] shadow-sm'
+                                            : 'bg-gray-50 text-gray-700 border-gray-300 hover:bg-purple-50 hover:border-purple-300'
+                                    }`}
+                                >
+                                    {qLabel} ({tabScore}/{tabMax})
+                                </button>
+                            );
+                        })}
+                    </div>
+                )}
 
                 {error && <div className="mb-6 p-4 bg-red-50 text-red-700 text-xs font-bold border border-red-200">{error}</div>}
 
                 {!showDetailedReport ? (
                     // TASK ACHIEVEMENT SUMMARY (Main View)
                     <div className="bg-white w-full shadow-2xl overflow-hidden border border-gray-400">
-                        <div className="bg-[#483259] text-white px-6 py-4 flex justify-center items-center">
+                        <div className="bg-[#483259] text-white px-6 py-4 flex flex-col sm:flex-row justify-between items-center gap-2">
                             <h2 className="text-xl font-semibold tracking-wide">Student Report: {submission.assignment_title}</h2>
+                            {activeQNum && (
+                                <span className="text-xs font-bold uppercase tracking-wider bg-white/15 px-3 py-1 rounded">
+                                    Question {activeQNum}
+                                </span>
+                            )}
                         </div>
 
                         <div className="p-8 pb-12 overflow-x-auto">
@@ -416,7 +600,7 @@ export default function StudentSavedEssay() {
                                 <div className="p-2 flex items-center justify-center">score</div>
                             </div>
                             <div className="grid grid-rows-3 divide-y-2 divide-black text-center font-bold">
-                                <div className="p-2 flex items-center justify-center">1</div>
+                                <div className="p-2 flex items-center justify-center">{assignmentSubmissions.length || 1}</div>
                                 <div className="p-2 flex items-center justify-center">{maxM}</div>
                                 <div className="p-2 flex items-center justify-center">{scoredM}</div>
                             </div>
@@ -438,8 +622,8 @@ export default function StudentSavedEssay() {
                         </div>
 
                         {/* Question Row */}
-                        <div className="flex items-center gap-2 p-4 font-bold text-sm bg-white border-b-2 border-black">
-                            <span>Question: 1</span>
+                        <div className="flex items-start gap-2 p-4 font-bold text-sm bg-white border-b-2 border-black">
+                            <span className="shrink-0 text-[#483259] whitespace-nowrap">{activeQNum ? `Question ${activeQNum}:` : 'Question:'}</span>
                             <div dangerouslySetInnerHTML={{ __html: submission.question_text }} />
                         </div>
 
@@ -456,7 +640,14 @@ export default function StudentSavedEssay() {
                                 <div className="pr-[150px]">
                                     {/* Always show the exact actual answer text with color coding */}
                                     <div className="mb-6">
-                                        <h4 className="font-bold text-gray-700 text-xs uppercase tracking-widest mb-3 border-b border-gray-300 pb-1">Expected Standard Answer</h4>
+                                        <div className="flex items-center justify-between border-b border-gray-300 pb-1 mb-3">
+                                            <h4 className="font-bold text-gray-700 text-xs uppercase tracking-widest">Expected Standard Answer</h4>
+                                            {matchedOptionLabel && (
+                                                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-purple-100 text-purple-800">
+                                                    {matchedOptionLabel}
+                                                </span>
+                                            )}
+                                        </div>
                                         {parsedActualAnswer}
                                     </div>
                                     

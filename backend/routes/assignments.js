@@ -100,7 +100,7 @@ router.get('/:id', authenticate, async (req, res) => {
         // Auto-link all available subject questions if missing
         if (assignment.subject) {
             const subjectQuestions = await query(
-                "SELECT id FROM questions WHERE subject = $1",
+                "SELECT id, max_marks FROM questions WHERE subject = $1",
                 [assignment.subject]
             );
             for (const sq of subjectQuestions) {
@@ -110,8 +110,8 @@ router.get('/:id', authenticate, async (req, res) => {
                 );
                 if (linkExisting.length === 0) {
                     await execute(
-                        "INSERT INTO assignment_questions (assignment_id, question_id, max_points) VALUES ($1, $2, 100)",
-                        [id, sq.id]
+                        "INSERT INTO assignment_questions (assignment_id, question_id, max_points) VALUES ($1, $2, $3)",
+                        [id, sq.id, sq.max_marks || 10]
                     );
                 }
             }
@@ -121,14 +121,14 @@ router.get('/:id', authenticate, async (req, res) => {
         let questionRows;
         if (process.env.DB_TYPE === 'postgres') {
             questionRows = await query(`
-                SELECT q.id, q.question_text, q.type, q.subject, q.sub_category, aq.max_points 
+                SELECT q.id, q.question_text, q.type, q.subject, q.sub_category, COALESCE(NULLIF(q.max_marks, 0), aq.max_points, 10) as max_points 
                 FROM questions q 
                 JOIN assignment_questions aq ON q.id = aq.question_id 
                 WHERE aq.assignment_id = $1 AND (q.subject = $2 OR $2 IS NULL)
             `, [id, assignment.subject]);
         } else {
             questionRows = await query(`
-                SELECT q.id, q.question_text, q.type, q.subject, q.sub_category, aq.max_points 
+                SELECT q.id, q.question_text, q.type, q.subject, q.sub_category, COALESCE(NULLIF(q.max_marks, 0), aq.max_points, 10) as max_points 
                 FROM questions q 
                 JOIN assignment_questions aq ON q.id = aq.question_id 
                 WHERE aq.assignment_id = ? AND (q.subject = ? OR ? IS NULL)
@@ -203,7 +203,7 @@ router.get('/:id/question-wise', authenticate, authorize(['teacher', 'master']),
         // Auto-link all available subject questions if missing
         if (assignment.subject) {
             const subjectQuestions = await query(
-                "SELECT id FROM questions WHERE subject = $1",
+                "SELECT id, max_marks FROM questions WHERE subject = $1",
                 [assignment.subject]
             );
             for (const sq of subjectQuestions) {
@@ -213,8 +213,8 @@ router.get('/:id/question-wise', authenticate, authorize(['teacher', 'master']),
                 );
                 if (linkExisting.length === 0) {
                     await execute(
-                        "INSERT INTO assignment_questions (assignment_id, question_id, max_points) VALUES ($1, $2, 100)",
-                        [id, sq.id]
+                        "INSERT INTO assignment_questions (assignment_id, question_id, max_points) VALUES ($1, $2, $3)",
+                        [id, sq.id, sq.max_marks || 10]
                     );
                 }
             }
@@ -225,7 +225,7 @@ router.get('/:id/question-wise', authenticate, authorize(['teacher', 'master']),
         if (process.env.DB_TYPE === 'postgres') {
             questionRows = await query(`
                 SELECT q.id, q.question_text, q.type, q.subject, q.sub_category, q.standard_answer, 
-                       COALESCE(aq.max_points, q.max_marks, 5) as max_marks,
+                       COALESCE(NULLIF(q.max_marks, 0), aq.max_points, 5) as max_marks,
                        q.mcq_options_json, q.blank_answers_json
                 FROM questions q 
                 JOIN assignment_questions aq ON q.id = aq.question_id 
@@ -234,7 +234,7 @@ router.get('/:id/question-wise', authenticate, authorize(['teacher', 'master']),
         } else {
             questionRows = await query(`
                 SELECT q.id, q.question_text, q.type, q.subject, q.sub_category, q.standard_answer, 
-                       COALESCE(aq.max_points, q.max_marks, 5) as max_marks,
+                       COALESCE(NULLIF(q.max_marks, 0), aq.max_points, 5) as max_marks,
                        q.mcq_options_json, q.blank_answers_json
                 FROM questions q 
                 JOIN assignment_questions aq ON q.id = aq.question_id 

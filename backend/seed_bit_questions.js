@@ -813,7 +813,7 @@ async function seedBitCurriculum(passedTeacherId) {
                     [item.standardAnswer, item.maxMarks, item.subCategory, qId]
                 );
             }
-            insertedQuestionIds.push({ id: qId, subject: item.subject });
+            insertedQuestionIds.push({ id: qId, subject: item.subject, maxMarks: item.maxMarks });
         }
 
         console.log(`✅ Processed all ${bitQuestionsData.length} BIT questions across all 3 subjects.`);
@@ -874,11 +874,17 @@ async function seedBitCurriculum(passedTeacherId) {
                         "SELECT question_id FROM assignment_questions WHERE assignment_id = $1 AND question_id = $2",
                         [assign.id, q.id]
                     );
+                    const targetMarks = q.maxMarks || 4;
                     if (linkExisting.length === 0) {
                         await execute(
                             `INSERT INTO assignment_questions (assignment_id, question_id, max_points)
                              VALUES ($1, $2, $3)`,
-                            [assign.id, q.id, 100]
+                            [assign.id, q.id, targetMarks]
+                        );
+                    } else {
+                        await execute(
+                            `UPDATE assignment_questions SET max_points = $1 WHERE assignment_id = $2 AND question_id = $3`,
+                            [targetMarks, assign.id, q.id]
                         );
                     }
                 }

@@ -88,10 +88,29 @@ function normalizeMathExpression(expr) {
 const NON_UNIT_WORDS = new Set([
     'and', 'or', 'as', 'is', 'are', 'was', 'were', 'to', 'of', 'in', 'at', 'by', 'for', 'from', 'with',
     'so', 'that', 'this', 'the', 'rd', 'nd', 'th', 'st', 'mark', 'marks', 'point', 'points', 'step',
-    'excited', 'state', 'states', 'line', 'box', 'd'
+    'excited', 'state', 'states', 'line', 'box', 'd', 'times', 'plus', 'per', 'equal', 'equals'
 ]);
 
 const KNOWN_SI_BASES = new Set(['m', 'j', 'w', 'v', 'a', 'hz', 's', 'g', 'n', 't', 'f', 'h', 'ohm', 'ev', 'mol', 'k', 'c', 'pa', 'l']);
+
+const RECOGNIZED_UNITS = new Set([
+    'm', 'nm', 'um', 'µm', 'mm', 'cm', 'pm', 'km', 'angstrom', 'å',
+    'j', 'ev', 'kev', 'mev', 'gev', 'joule', 'joules',
+    'w', 'mw', 'kw', 'w/m2', 'w/m^2',
+    'v', 'kv', 'mv', 'v/m',
+    't', 'tesla', 'hz', 's', 'ms', 'ns', 'torr',
+    'g/cm3', 'gm/cm3', 'g/cm^3', 'kg/m3', 'kg/m^3', 'g/mol', 'kg', 'g',
+    'f/m', 'kg*m/s', 'kg·m/s', 'kgm/s', '%', '°', 'deg', 'a'
+]);
+
+const CONCEPT_STOP_WORDS = new Set([
+    'with', 'from', 'that', 'this', 'which', 'where', 'when', 'then', 'they', 'them', 'their', 'there',
+    'these', 'those', 'have', 'been', 'were', 'will', 'would', 'could', 'should', 'about', 'into',
+    'through', 'between', 'above', 'below', 'each', 'both', 'only', 'such', 'also', 'other', 'more',
+    'most', 'some', 'many', 'much', 'very', 'just', 'like', 'over', 'under', 'same', 'given', 'because',
+    'hence', 'thus', 'since', 'therefore', 'here', 'point', 'points', 'mark', 'marks', 'value', 'values',
+    'used', 'using', 'must', 'being', 'does', 'gets', 'give', 'gives', 'take', 'taken', 'find', 'show'
+]);
 
 function extractQuantities(text) {
     if (!text) return [];
@@ -100,32 +119,37 @@ function extractQuantities(text) {
     const maskedSpans = [];
 
     // 1. Scientific notation with 10^exp or *10^exp
-    const sciRegex = /([-+]?[0-9]*\.?[0-9]+)?\s*(?:\*|x)?\s*10\^\(?([-+]?[0-9]+)\)?(?:\^[0-9]+)?\s*([a-zA-ZΩµÅ%°][a-zA-Z0-9_\/°\-\^]*)?/gi;
+    const sciRegex = /([-+]?[0-9]*\.?[0-9]+)?\s*(?:\*|x)?\s*10\^\(?([-+]?[0-9]+)\)?(?:\^[0-9]+)?\s*([a-zA-ZΩµÅ%°][a-zA-Z0-9_\/°\-\^·\*]*)?/gi;
     let m;
     while ((m = sciRegex.exec(s)) !== null) {
         if (!m[0].trim()) continue;
         const coef = (m[1] !== undefined && m[1] !== '') ? parseFloat(m[1]) : 1.0;
         const exp = parseInt(m[2], 10);
-        let unit = (m[3] || '').trim().toLowerCase();
+        let unit = (m[3] || '').trim().toLowerCase().replace(/·/g, '*');
         if (NON_UNIT_WORDS.has(unit)) unit = '';
         results.push({ value: coef * Math.pow(10, exp), unit, raw: m[0].trim(), isScientific: true });
         maskedSpans.push({ start: m.index, end: m.index + m[0].length });
     }
 
-    // 2. Standard numbers (skip ordinals, exponents, and variable coefficients like 8mL^2 or 7h^2)
-    const stdRegex = /(?<![a-zA-Z0-9_\^])([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)\s*([a-zA-ZΩµÅ%°][a-zA-Z0-9_\/°\-\^]*)?/g;
+    // 2. Standard numbers (skip ordinals, exponents, and algebraic coefficients like 8mL^2, 3epsilon_0, 7h^2)
+    const stdRegex = /(?<![a-zA-Z0-9_\^])([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)\s*([a-zA-ZΩµÅ%°][a-zA-Z0-9_\/°\-\^\*·]*)?/g;
     while ((m = stdRegex.exec(s)) !== null) {
         const start = m.index;
         const end = m.index + m[0].length;
         const overlaps = maskedSpans.some(span => start < span.end && end > span.start);
         if (!overlaps) {
-            // Skip if directly followed by exponent caret or ordinal/algebraic token glued without space
             const trailingChar = s[end] || '';
             if (trailingChar === '^') continue;
             const val = parseFloat(m[1]);
             let unit = (m[2] || '').trim().toLowerCase();
             if (/^(st|nd|rd|th)$/i.test(unit) || /^(ml\^?2|h\^?2\/?|dv)$/i.test(unit)) continue;
-            if (NON_UNIT_WORDS.has(unit)) unit = '';
+            const hadNoSpace = m[2] && s[start + m[1].length] !== ' ';
+            // If letters are attached directly (or unrelated algebraic symbols like epsilon_0, pi*r), reject unknown non-units
+            if (unit) {
+                const isKnown = RECOGNIZED_UNITS.has(unit) || KNOWN_SI_BASES.has(unit.slice(1));
+                if (hadNoSpace && !isKnown) continue;
+                if (!isKnown || NON_UNIT_WORDS.has(unit)) unit = '';
+            }
             if (!isNaN(val)) {
                 results.push({ value: val, unit, raw: m[0].trim(), isScientific: /[eE]/.test(m[1]) });
             }
@@ -197,7 +221,7 @@ function matchQuantity(q1, q2, tolerance = 0.08) {
         return false;
     }
 
-    if (b1.baseUnit && b2.baseUnit && b1.baseUnit !== b2.baseUnit) {
+    if (b1.baseUnit !== b2.baseUnit && (b1.baseUnit || b2.baseUnit)) {
         return false;
     }
 
@@ -213,11 +237,20 @@ function extractEquations(text) {
     const eqs = [];
     for (const line of lines) {
         if (line.includes('=')) {
-            const parts = line.split('=');
-            if (parts.length === 2) {
+            const parts = line.split('=').map(p => normalizeMathExpression(p)).filter(Boolean);
+            for (let i = 0; i < parts.length - 1; i++) {
+                if (parts[i].length >= 2) {
+                    eqs.push({
+                        lhs: parts[i],
+                        rhs: parts[i + 1],
+                        raw: line.trim()
+                    });
+                }
+            }
+            if (parts.length >= 3 && parts[0].length >= 2) {
                 eqs.push({
-                    lhs: normalizeMathExpression(parts[0]),
-                    rhs: normalizeMathExpression(parts[1]),
+                    lhs: parts[0],
+                    rhs: parts[parts.length - 1],
                     raw: line.trim()
                 });
             }
@@ -227,9 +260,9 @@ function extractEquations(text) {
 }
 
 function extractRoots(text) {
-    if (!text) return [];
+    if (!text || !/\b(?:roots?|solutions?|zeros?)\b/i.test(text)) return [];
     const roots = [];
-    const rootPattern = /(?:x|roots?|r|y|z)?\s*(?:=|is|are|:)?\s*([+-]?[0-9]+(?:\.[0-9]+)?(?:\/[0-9]+)?)\s*(?:,|and|or|\s+)\s*(?:x\s*=\s*)?([+-]?[0-9]+(?:\.[0-9]+)?(?:\/[0-9]+)?)/gi;
+    const rootPattern = /(?:roots?|solutions?|zeros?)\s*(?:are|is|=|:)\s*([+-]?[0-9]+(?:\.[0-9]+)?(?:\/[0-9]+)?)\s*(?:,|and|or|\s+)\s*(?:x\s*=\s*)?([+-]?[0-9]+(?:\.[0-9]+)?(?:\/[0-9]+)?)/gi;
     let match;
     while ((match = rootPattern.exec(text)) !== null) {
         const parseVal = (str) => {
@@ -343,15 +376,12 @@ function evaluateSingleCheckpoint(studentAnswer, cp, studentQuantities, studentE
     let status = 'NOT_ATTEMPTED';
     let reason = '';
 
-    // 1. Numerical match with unit & tolerance
+    // 1. Numerical match with unit & tolerance (exclude bare 0 which can falsely match any equation "= 0")
     let quantityMatchCount = 0;
     const significantCpQuantities = [];
     if (cpQuantities.length > 0) {
         for (const cpQ of cpQuantities) {
-            // Only test meaningful quantities: non-zero values >= 10, decimals, scientific values, or values with real units.
-            // Allow 0 only when the checkpoint explicitly asserts "= 0".
-            const isExplicitZero = cpQ.value === 0 && /=\s*0\b/.test(cpText);
-            const isSignificant = (cpQ.value !== 0 && (Math.abs(cpQ.value) >= 10 || cpQ.isScientific || cpQ.unit || String(cpQ.value).includes('.'))) || isExplicitZero;
+            const isSignificant = cpQ.value !== 0 && (Math.abs(cpQ.value) >= 10 || cpQ.isScientific || cpQ.unit || String(cpQ.value).includes('.'));
             if (isSignificant) {
                 significantCpQuantities.push(cpQ);
                 const found = studentQuantities.some(stuQ => matchQuantity(stuQ, cpQ));
@@ -360,17 +390,20 @@ function evaluateSingleCheckpoint(studentAnswer, cp, studentQuantities, studentE
         }
     }
 
-    // 2. Equation / formula match
+    // 2. Equation / formula match (strict LHS agreement so single-letter symbols don't false-match)
     let eqMatchCount = 0;
     if (cpEquations.length > 0) {
         for (const cpEq of cpEquations) {
+            if (cpEq.lhs.length < 3) continue;
             const found = studentEquations.some(stuEq => {
-                const directLhs = stuEq.lhs.includes(cpEq.lhs) || cpEq.lhs.includes(stuEq.lhs);
-                const directRhs = stuEq.rhs.includes(cpEq.rhs) || cpEq.rhs.includes(stuEq.rhs);
+                if (stuEq.lhs.length < 3) return false;
+                const directLhs = stuEq.lhs === cpEq.lhs || (cpEq.lhs.length >= 4 && stuEq.lhs.endsWith(cpEq.lhs)) || (stuEq.lhs.length >= 4 && cpEq.lhs.endsWith(stuEq.lhs));
+                const directRhs = stuEq.rhs === cpEq.rhs || (cpEq.rhs.length >= 4 && (stuEq.rhs.includes(cpEq.rhs) || cpEq.rhs.includes(stuEq.rhs)));
                 const simRhs = stringSimilarity.compareTwoStrings(stuEq.rhs, cpEq.rhs);
-                return (directLhs && (directRhs || simRhs >= 0.70));
+                return (directLhs && (directRhs || simRhs >= 0.72));
             });
-            if (found || normalizedStudent.includes(cpEq.lhs + '=' + cpEq.rhs)) {
+            const eqChunk = cpEq.lhs + '=' + cpEq.rhs;
+            if (found || (eqChunk.length >= 6 && normalizedStudent.includes(eqChunk))) {
                 eqMatchCount++;
             }
         }
@@ -382,7 +415,7 @@ function evaluateSingleCheckpoint(studentAnswer, cp, studentQuantities, studentE
     for (const chunk of formulaChunks) {
         const normChunk = normalizeMathExpression(chunk).replace(/\*/g, '');
         const normStuNoStar = normalizedStudent.replace(/\*/g, '');
-        if (normChunk.length > 3 && normStuNoStar.includes(normChunk)) {
+        if (normChunk.length >= 6 && normStuNoStar.includes(normChunk)) {
             algebraicContained = true;
             break;
         }
@@ -391,7 +424,7 @@ function evaluateSingleCheckpoint(studentAnswer, cp, studentQuantities, studentE
             const [cLhs, cRhs] = chunk.split('=');
             const nLhs = normalizeMathExpression(cLhs);
             const nRhs = normalizeMathExpression(cRhs).replace(/\*/g, '');
-            if (normalizedStudent.includes(nLhs) && normStuNoStar.includes(nRhs.slice(0, 10))) {
+            if (nLhs.length >= 3 && nRhs.length >= 5 && normalizedStudent.includes(nLhs) && normStuNoStar.includes(nRhs.slice(0, 12))) {
                 algebraicContained = true;
                 break;
             }
@@ -416,18 +449,48 @@ function evaluateSingleCheckpoint(studentAnswer, cp, studentQuantities, studentE
         rootsMatch = true;
     }
 
-    // 5. Semantic similarity & key concept tokens
+    // 5. Semantic similarity & key concept tokens (exclude generic English stop words)
     const sim = stringSimilarity.compareTwoStrings(studentAnswer.toLowerCase(), cpText.toLowerCase());
     const normSim = stringSimilarity.compareTwoStrings(normalizedStudent, normalizedCp);
     const bestSim = Math.max(sim, normSim);
 
-    // Extract non-trivial keyword tokens from checkpoint
-    const cpTokens = cpText.toLowerCase().replace(/[^a-z0-9_]/g, ' ').split(/\s+/).filter(w => w.length >= 4);
+    const studentWords = new Set(stuLower.replace(/[^a-z0-9_]/g, ' ').split(/\s+/).filter(Boolean));
+    const cpTokens = Array.from(new Set(
+        cpText.toLowerCase().replace(/[^a-z0-9_]/g, ' ').split(/\s+/)
+            .filter(w => w.length >= 4 && !CONCEPT_STOP_WORDS.has(w))
+    ));
     let tokenMatches = 0;
     for (const token of cpTokens) {
-        if (stuLower.includes(token)) tokenMatches++;
+        if (studentWords.has(token) || (token.length >= 6 && stuLower.includes(token))) {
+            tokenMatches++;
+        }
     }
     const tokenRatio = cpTokens.length > 0 ? (tokenMatches / cpTokens.length) : 0;
+    const matchedHighValueNums = significantCpQuantities.filter(q =>
+        (q.isScientific || (q.unit && Math.abs(q.value) >= 10)) &&
+        studentQuantities.some(sQ => matchQuantity(sQ, q))
+    );
+    const hasHighValueNumMatch = matchedHighValueNums.length > 0;
+    const requiredQtyMatches = significantCpQuantities.length >= 2
+        ? Math.ceil(significantCpQuantities.length * 0.5)
+        : 1;
+    const enoughQuantitiesMatched = quantityMatchCount >= requiredQtyMatches;
+
+    // Require distinct symbolic/equation confirmation when checkpoint is primarily a mathematical equation or specific indexed plane
+    const isEquationHeavyCp = cpEquations.length > 0 && cpTokens.length <= 5;
+    const planeIndexMatch = cpText.match(/\(\s*(\d{3})\s*\)/);
+    const missingCaseIndex = planeIndexMatch && !stuLower.includes(planeIndexMatch[1]);
+    const hasDistinctMathTokens = (!isEquationHeavyCp && !missingCaseIndex) || (cpTokens.length > 2 && cpEquations.length === 0 && !missingCaseIndex);
+
+    // Also allow equation-heavy checkpoints to pass if core normalized RHS/fractions (e.g. "4/3", "16/3", "2sqrt(2)") appear
+    let formulaTermMatched = false;
+    if (isEquationHeavyCp && eqMatchCount === 0 && !algebraicContained) {
+        const rhsTerms = cpEquations.map(e => e.rhs.replace(/[\(\)\*]/g, '')).filter(r => r.length >= 4);
+        const normStuCompact = normalizedStudent.replace(/[\(\)\*]/g, '');
+        if (rhsTerms.some(r => normStuCompact.includes(r))) {
+            formulaTermMatched = true;
+        }
+    }
 
     // Decision logic for 1-mark point
     if (unitsCheckPassed) {
@@ -438,23 +501,23 @@ function evaluateSingleCheckpoint(studentAnswer, cp, studentQuantities, studentE
         earned = cp.allocatedMarks;
         status = 'VERIFIED';
         reason = `Roots accurately solved and verified: [${cpRoots.join(', ')}].`;
-    } else if (quantityMatchCount > 0 && (tokenRatio >= 0.3 || bestSim >= 0.4 || algebraicContained)) {
+    } else if (enoughQuantitiesMatched && (tokenRatio >= 0.30 || bestSim >= 0.40 || algebraicContained || (matchedHighValueNums.length >= requiredQtyMatches && (tokenRatio >= 0.12 || cpTokens.length <= 2)))) {
         earned = cp.allocatedMarks;
         status = 'VERIFIED';
         reason = `Calculated numerical value & correct units verified.`;
-    } else if (eqMatchCount > 0 || algebraicContained) {
+    } else if (eqMatchCount > 0 || algebraicContained || formulaTermMatched) {
         earned = cp.allocatedMarks;
         status = 'VERIFIED';
         reason = `Mathematical equation / derivation step satisfied.`;
-    } else if (tokenRatio >= 0.55 || bestSim >= 0.65) {
+    } else if ((hasDistinctMathTokens && tokenRatio >= 0.58) || bestSim >= 0.65) {
         earned = cp.allocatedMarks;
         status = 'VERIFIED';
         reason = `Key physical concepts and explanation verified.`;
-    } else if (quantityMatchCount > 0 && (tokenRatio >= 0.25 || bestSim >= 0.35 || eqMatchCount > 0 || (significantCpQuantities.length > 0 && quantityMatchCount === significantCpQuantities.length))) {
+    } else if (quantityMatchCount > 0 && enoughQuantitiesMatched && (tokenRatio >= 0.25 || bestSim >= 0.35 || eqMatchCount > 0)) {
         earned = cp.allocatedMarks;
         status = 'VERIFIED';
         reason = `Numerical step result verified.`;
-    } else if (tokenRatio >= 0.35 || bestSim >= 0.45) {
+    } else if ((hasDistinctMathTokens && tokenRatio >= 0.44 && tokenMatches >= 3) || bestSim >= 0.50) {
         earned = cp.allocatedMarks * 0.5;
         status = 'PARTIAL';
         reason = `Partially demonstrated; key terms identified.`;
