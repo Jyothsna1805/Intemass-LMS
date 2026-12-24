@@ -264,9 +264,11 @@ export default function StudentSavedEssay() {
     }
 
     const stdParagraphs = parsedBlocks.filter(b => b.kind === 'point').map(b => b.text);
+    const pointEvaluationStatuses: Array<{ cpNumber: number; para: string; status: 'VERIFIED' | 'PARTIAL' | 'NOT_ATTEMPTED'; reason?: string; idx: number }> = [];
     let dynamicMatchCount = 0;
     let pointIndexCounter = -1;
-    const parsedActualAnswer = parsedBlocks.map((block, blockIdx) => {
+
+    const renderedStandardBlocks = parsedBlocks.map((block, blockIdx) => {
         if (block.kind === 'heading') {
             return (
                 <div key={`h-${blockIdx}`} className="mt-4 mb-2 text-[11px] font-extrabold uppercase tracking-wider text-purple-900 bg-purple-50 px-2.5 py-1 rounded border border-purple-200">
@@ -307,43 +309,110 @@ export default function StudentSavedEssay() {
         if (pointStatus === 'VERIFIED') dynamicMatchCount += 1;
         else if (pointStatus === 'PARTIAL') dynamicMatchCount += 0.5;
 
-        let colorClass = 'text-gray-800';
-        if (studentTokensSet.size > 0 || backendStatus) {
-            if (pointStatus === 'VERIFIED') {
-                colorClass = 'text-green-600 font-bold';
-            } else if (pointStatus === 'PARTIAL') {
-                colorClass = 'text-amber-600 font-bold';
-            } else {
-                colorClass = 'text-red-500 font-bold italic';
-            }
-        }
+        pointEvaluationStatuses.push({
+            cpNumber,
+            para,
+            status: pointStatus,
+            reason: evalPointReason.get(cpNumber),
+            idx
+        });
 
-        const isMissed = (studentTokensSet.size > 0 || Boolean(backendStatus)) && pointStatus !== 'VERIFIED';
-        const ptReason = evalPointReason.get(cpNumber);
-        
+        // Standard Answer column displays cleanly without red/green marking
         return (
-            <div key={`p-${blockIdx}`} className={`mb-4 font-semibold text-sm leading-relaxed whitespace-pre-wrap ${colorClass}`}>
+            <div key={`std-${blockIdx}`} className="mb-3 font-medium text-xs leading-relaxed whitespace-pre-wrap text-gray-800">
                 {para}
-                {ptReason && (studentTokensSet.size > 0 || backendStatus) && (
-                    <div className="mt-1 text-[11px] font-normal text-gray-500">
-                        [{pointStatus === 'VERIFIED' ? 'Matched' : pointStatus === 'PARTIAL' ? 'Partial' : 'Missing'}: {ptReason}]
-                    </div>
-                )}
-                {isMissed && submission.reassessment_status !== 'requested' && submission.reassessment_status !== 'reviewed' && (
-                    <div className="mt-2 text-xs text-gray-600 flex items-center gap-2">
-                        <input 
-                            type="checkbox" 
-                            id={`reassess-${idx}`}
-                            checked={checkedPoints.includes(idx)}
-                            onChange={() => handleCheckboxChange(idx)}
-                            className="cursor-pointer h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded"
-                        />
-                        <label htmlFor={`reassess-${idx}`} className="cursor-pointer">Request reassessment for this point</label>
-                    </div>
-                )}
             </div>
         );
     });
+
+    // Segment the Student Answer and color each line/point Green (correct), Amber (partial), or Red (wrong/unmatched)
+    const buildStudentSegments = (text: string): string[] => {
+        const trimmed = text.trim();
+        if (!trimmed) return [];
+        const rawLines = trimmed.split(/\r?\n+/).map(l => l.trim()).filter(Boolean);
+        // If the student used [1] or 1. point markers, group wrapped continuation lines under each marker
+        if (rawLines.some(l => /^(?:\[\d+\]|\d+\.\s)/.test(l))) {
+            const grouped: string[] = [];
+            for (const line of rawLines) {
+                if (/^(?:\[\d+\]|\d+\.\s)/.test(line) || grouped.length === 0) {
+                    grouped.push(line);
+                } else {
+                    grouped[grouped.length - 1] += '\n' + line;
+                }
+            }
+            return grouped;
+        }
+        if (rawLines.length > 1) return rawLines;
+        return trimmed.split(/(?<=[.?!])\s+(?=[A-ZψΔλ(])/).map(s => s.trim()).filter(Boolean);
+    };
+
+    const hasBackendPointEval = evalPointStatus.size > 0;
+    const anyBackendPointCredited = pointEvaluationStatuses.some(p => p.status !== 'NOT_ATTEMPTED');
+
+    const studentSegments = buildStudentSegments(rawStudentText);
+    const parsedStudentAnswer = studentSegments.map((seg, segIdx) => {
+        const segTokens = Array.from(new Set(tokenise(seg)));
+        const segNums = (seg.toLowerCase().match(/\d+(?:\.\d+)?(?:e[+-]?\d+)?/g) || []).filter(n => n.length >= 2 || n.includes('.'));
+        const compactSeg = seg.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+        let bestScore = 0;
+        let matchedStatus: 'VERIFIED' | 'PARTIAL' | 'NOT_ATTEMPTED' = 'NOT_ATTEMPTED';
+
+        for (const pt of pointEvaluationStatuses) {
+            const ptTokens = new Set(tokenise(pt.para));
+            const compactPt = pt.para.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const ptLower = pt.para.toLowerCase();
+
+            let hits = 0;
+            for (const t of segTokens) {
+                if (ptTokens.has(t)) hits++;
+            }
+            const segCov = segTokens.length > 0 ? (hits / segTokens.length) : 0;
+            const ptCov = ptTokens.size > 0 ? (hits / ptTokens.size) : 0;
+            let score = Math.max(segCov, ptCov);
+
+            if (compactSeg.length >= 16 && (compactPt.includes(compactSeg.slice(0, 28)) || compactSeg.includes(compactPt.slice(0, 28)))) {
+                score += 0.35;
+            }
+            if (segTokens.length <= 2 && segNums.length > 0) {
+                const numHits = segNums.filter(n => ptLower.includes(n)).length;
+                score = Math.max(score, numHits / segNums.length);
+            }
+
+            if (score > bestScore) {
+                bestScore = score;
+                matchedStatus = pt.status;
+            }
+        }
+
+        let segStatus: 'VERIFIED' | 'PARTIAL' | 'NOT_ATTEMPTED' = 'NOT_ATTEMPTED';
+        if (!hasBackendPointEval || anyBackendPointCredited) {
+            if (bestScore >= 0.50 && matchedStatus !== 'NOT_ATTEMPTED') {
+                segStatus = matchedStatus === 'PARTIAL' ? 'PARTIAL' : 'VERIFIED';
+            } else if (bestScore >= 0.55) {
+                segStatus = 'VERIFIED';
+            } else if (bestScore >= 0.30) {
+                segStatus = 'PARTIAL';
+            }
+        }
+
+        const segColorClass =
+            segStatus === 'VERIFIED'
+                ? 'text-green-600 font-bold'
+                : segStatus === 'PARTIAL'
+                    ? 'text-amber-600 font-bold'
+                    : 'text-red-500 font-bold';
+
+        return (
+            <div key={`stu-${segIdx}`} className={`mb-3 text-sm leading-relaxed whitespace-pre-wrap ${segColorClass}`}>
+                {seg}
+            </div>
+        );
+    });
+
+    const missedPointsList = pointEvaluationStatuses.filter(
+        p => (studentTokensSet.size > 0 || hasBackendPointEval) && p.status !== 'VERIFIED'
+    );
 
     const maxM = submission.max_marks || 6;
     
@@ -611,13 +680,13 @@ export default function StudentSavedEssay() {
                         </div>
 
                         {/* Columns Details */}
-                        <div className="grid grid-cols-[1fr_2fr_1fr] border-b-2 border-black text-sm font-bold divide-x-2 divide-black">
+                        <div className="grid grid-cols-[1fr_2fr_150px] border-b-2 border-black text-sm font-bold divide-x-2 divide-black">
+                            <div className="p-2 text-center bg-[#e5e1e8]">Standard Answer</div>
                             <div className="p-2 text-center bg-[#e5e1e8]">Student Answer</div>
-                            <div className="p-2 text-center bg-[#e5e1e8]">Actual Answer</div>
-                            <div className="grid grid-cols-3 divide-x-2 divide-black col-span-1 text-[10px]">
-                                <div className="p-2 flex items-center justify-center">Max. Marks</div>
-                                <div className="p-2 flex items-center justify-center">Scored</div>
-                                <div className="p-2 flex items-center justify-center">C.F %</div>
+                            <div className="grid grid-cols-3 divide-x-2 divide-black text-[10px]">
+                                <div className="p-2 flex items-center justify-center text-center">Max. Marks</div>
+                                <div className="p-2 flex items-center justify-center text-center">Scored</div>
+                                <div className="p-2 flex items-center justify-center text-center">C.F %</div>
                             </div>
                         </div>
 
@@ -628,28 +697,70 @@ export default function StudentSavedEssay() {
                         </div>
 
                         {/* Content Row */}
-                        <div className="flex divide-x-2 divide-black min-h-[400px]">
-                            <div className="p-4 w-[33.333%] text-xs leading-relaxed whitespace-pre-wrap font-serif italic text-gray-800">
-                                {rawStudentText ? (
-                                    <span className="text-gray-800">{rawStudentText}</span>
-                                ) : (
-                                    <span className="text-gray-400">No answer provided</span>
-                                )}
+                        <div className="grid grid-cols-[1fr_2fr_150px] divide-x-2 divide-black min-h-[400px]">
+                            {/* Left Column: Standard Answer (Neutral dark text for reference) */}
+                            <div className="p-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-300 pb-1 mb-3">
+                                    <h4 className="font-bold text-gray-700 text-xs uppercase tracking-widest">Expected Standard Answer</h4>
+                                    {matchedOptionLabel && (
+                                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-purple-100 text-purple-800">
+                                            {matchedOptionLabel}
+                                        </span>
+                                    )}
+                                </div>
+                                {renderedStandardBlocks}
                             </div>
-                            <div className="p-4 w-[66.666%] space-y-4 relative">
-                                <div className="pr-[150px]">
-                                    {/* Always show the exact actual answer text with color coding */}
-                                    <div className="mb-6">
-                                        <div className="flex items-center justify-between border-b border-gray-300 pb-1 mb-3">
-                                            <h4 className="font-bold text-gray-700 text-xs uppercase tracking-widest">Expected Standard Answer</h4>
-                                            {matchedOptionLabel && (
-                                                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-purple-100 text-purple-800">
-                                                    {matchedOptionLabel}
-                                                </span>
-                                            )}
+
+                            {/* Middle Column: Student Answer (Marked Green / Amber / Red) */}
+                            <div className="p-4 space-y-4">
+                                <div>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-300 pb-1.5 mb-3">
+                                        <h4 className="font-bold text-gray-700 text-xs uppercase tracking-widest">Student Answer Evaluation</h4>
+                                        <div className="flex items-center gap-3 text-[11px] font-bold">
+                                            <span className="text-green-600">● Correct</span>
+                                            <span className="text-amber-600">● Partial</span>
+                                            <span className="text-red-500">● Incorrect / Missing</span>
                                         </div>
-                                        {parsedActualAnswer}
                                     </div>
+
+                                    {rawStudentText ? (
+                                        <div className="mb-6">
+                                            {parsedStudentAnswer}
+                                        </div>
+                                    ) : (
+                                        <div className="text-gray-400 text-sm mb-6">No answer provided</div>
+                                    )}
+
+                                    {missedPointsList.length > 0 && (
+                                        <div className="mt-4 pt-3 border-t border-gray-200">
+                                            <h5 className="text-xs font-extrabold uppercase tracking-wider text-red-600 mb-2">
+                                                Missing / Incomplete Rubric Points ({missedPointsList.length})
+                                            </h5>
+                                            <div className="space-y-2.5">
+                                                {missedPointsList.map((pt) => (
+                                                    <div key={`miss-${pt.cpNumber}`} className="text-xs bg-red-50/60 border border-red-200 rounded p-2.5">
+                                                        <div className="font-semibold text-red-700">
+                                                            {pt.para}
+                                                        </div>
+                                                        {submission.reassessment_status !== 'requested' && submission.reassessment_status !== 'reviewed' && (
+                                                            <div className="mt-1.5 text-gray-600 flex items-center gap-2">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    id={`reassess-${pt.idx}`}
+                                                                    checked={checkedPoints.includes(pt.idx)}
+                                                                    onChange={() => handleCheckboxChange(pt.idx)}
+                                                                    className="cursor-pointer h-3.5 w-3.5 text-primary-600 focus:ring-primary-500 border-gray-300 rounded"
+                                                                />
+                                                                <label htmlFor={`reassess-${pt.idx}`} className="cursor-pointer">
+                                                                    Request reassessment for Point {pt.cpNumber}
+                                                                </label>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
                                     
                                     {/* Reassessment Submission Form */}
                                     {submission.reassessment_status === 'requested' && (
@@ -687,11 +798,13 @@ export default function StudentSavedEssay() {
                                         )
                                     ) : null}
                                 </div>
-                                <div className="absolute right-0 top-0 h-full w-[150px] flex">
-                                    <div className="w-[50px] flex items-start justify-center p-4 font-bold text-sm border-l-2 border-black">{maxM}</div>
-                                    <div className="w-[50px] flex items-start justify-center p-4 font-bold text-sm border-l-2 border-black">{scoredM}</div>
-                                    <div className="w-[50px] flex items-start justify-center p-4 font-bold text-sm border-l-2 border-black">{cfPercent}</div>
-                                </div>
+                            </div>
+
+                            {/* Right Column: Max. Marks | Scored | C.F % */}
+                            <div className="grid grid-cols-3 divide-x-2 divide-black">
+                                <div className="flex items-start justify-center p-4 font-bold text-sm">{maxM}</div>
+                                <div className="flex items-start justify-center p-4 font-bold text-sm">{scoredM}</div>
+                                <div className="flex items-start justify-center p-4 font-bold text-sm">{cfPercent}</div>
                             </div>
                         </div>
                     </div>
