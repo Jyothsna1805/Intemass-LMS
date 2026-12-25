@@ -29,8 +29,17 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     const [token, setToken] = useState<string | null>(null);
 
     useEffect(() => {
-        const storedToken = localStorage.getItem('token');
-        const storedUser = localStorage.getItem('user');
+        // Prefer per-tab sessionStorage so Student and Teacher tabs in the same browser do not overwrite each other
+        let storedToken = sessionStorage.getItem('token');
+        let storedUser = sessionStorage.getItem('user');
+        if (!storedToken || !storedUser) {
+            storedToken = localStorage.getItem('token');
+            storedUser = localStorage.getItem('user');
+            if (storedToken && storedUser) {
+                sessionStorage.setItem('token', storedToken);
+                sessionStorage.setItem('user', storedUser);
+            }
+        }
         if (storedToken && storedUser) {
             setToken(storedToken);
             setUser(JSON.parse(storedUser));
@@ -40,6 +49,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     const login = (newToken: string, newUser: User) => {
         setToken(newToken);
         setUser(newUser);
+        sessionStorage.setItem('token', newToken);
+        sessionStorage.setItem('user', JSON.stringify(newUser));
         localStorage.setItem('token', newToken);
         localStorage.setItem('user', JSON.stringify(newUser));
     };
@@ -47,6 +58,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     const logout = () => {
         setToken(null);
         setUser(null);
+        sessionStorage.removeItem('token');
+        sessionStorage.removeItem('user');
         localStorage.removeItem('token');
         localStorage.removeItem('user');
     };

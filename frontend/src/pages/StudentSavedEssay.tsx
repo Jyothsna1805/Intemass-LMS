@@ -112,6 +112,8 @@ export default function StudentSavedEssay() {
                 alert('Your session expired. Please sign in again to submit reassessment.');
                 logout();
                 navigate('/login');
+            } else if (status === 403) {
+                alert('You are currently signed in as Teacher/Admin instead of the Student account. Please sign in as the Student in this tab and try again.');
             } else {
                 alert(serverMsg ? `Failed to submit reassessment request: ${serverMsg}` : 'Failed to submit reassessment request. Please try again.');
             }
