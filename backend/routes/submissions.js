@@ -463,8 +463,8 @@ router.get('/student/my_submissions', authenticate, authorize('student'), async 
     }
 });
 
-// Get pending reassessments (Teacher)
-router.get('/reassessments/pending', authenticate, authorize('teacher'), async (req, res) => {
+// Get pending reassessments (Teacher or Master)
+router.get('/reassessments/pending', authenticate, authorize(['teacher', 'master']), async (req, res) => {
     try {
         let pending;
         if (process.env.DB_TYPE === 'postgres') {
@@ -500,50 +500,65 @@ router.get('/reassessments/pending', authenticate, authorize('teacher'), async (
 // Request reassessment (Student)
 router.post('/:id/reassess', authenticate, authorize('student'), async (req, res) => {
     const { id } = req.params;
-    const { request_data } = req.body;
+    const rawReq = req.body ? req.body.request_data : null;
+    const request_data = typeof rawReq === 'string' ? rawReq : JSON.stringify(rawReq || {});
 
     try {
+        // Verify submission exists and belongs to the signed-in student
+        const existing = await query(
+            process.env.DB_TYPE === 'postgres'
+                ? "SELECT id, student_id FROM submissions WHERE id = $1"
+                : "SELECT id, student_id FROM submissions WHERE id = ?",
+            [id]
+        );
+        if (!existing || existing.length === 0) {
+            return res.status(404).json({ error: 'Submission not found.' });
+        }
+        if (String(existing[0].student_id) !== String(req.user.id)) {
+            return res.status(403).json({ error: 'You can only request reassessment for your own submission.' });
+        }
+
         if (process.env.DB_TYPE === 'postgres') {
             await execute(
-                "UPDATE submissions SET reassessment_status = 'requested', reassessment_request = $1 WHERE id = $2 AND student_id = $3",
-                [request_data, id, req.user.id]
+                "UPDATE submissions SET reassessment_status = 'requested', reassessment_request = $1 WHERE id = $2",
+                [request_data, id]
             );
         } else {
             await execute(
-                "UPDATE submissions SET reassessment_status = 'requested', reassessment_request = ? WHERE id = ? AND student_id = ?",
-                [request_data, id, req.user.id]
+                "UPDATE submissions SET reassessment_status = 'requested', reassessment_request = ? WHERE id = ?",
+                [request_data, id]
             );
         }
         res.json({ message: 'Reassessment requested successfully' });
     } catch (error) {
         console.error("Error requesting reassessment:", error);
-        res.status(500).json({ error: 'Internal server error' });
+        res.status(500).json({ error: 'Internal server error: ' + error.message });
     }
 });
 
-// Resolve reassessment (Teacher)
-router.put('/:id/reassess', authenticate, authorize('teacher'), async (req, res) => {
+// Resolve reassessment (Teacher or Master)
+router.put('/:id/reassess', authenticate, authorize(['teacher', 'master']), async (req, res) => {
     const { id } = req.params;
     const { marks_awarded, reassessment_teacher_comment } = req.body;
-    const marks = marks_awarded;
+    const marks = marks_awarded !== undefined && marks_awarded !== null && marks_awarded !== '' ? Number(marks_awarded) : null;
     const teacher_comment = reassessment_teacher_comment;
 
     try {
         if (process.env.DB_TYPE === 'postgres') {
             await execute(
-                "UPDATE submissions SET marks_awarded = $1, reassessment_teacher_comment = $2, reassessment_status = 'reviewed' WHERE id = $3",
-                [marks, teacher_comment, id]
+                "UPDATE submissions SET marks_awarded = $1, reassessment_teacher_comment = $2, reassessment_status = 'reviewed', marked_by = $3, marked_at = NOW() WHERE id = $4",
+                [marks, teacher_comment, req.user.id, id]
             );
         } else {
             await execute(
-                "UPDATE submissions SET marks_awarded = ?, reassessment_teacher_comment = ?, reassessment_status = 'reviewed' WHERE id = ?",
-                [marks, teacher_comment, id]
+                "UPDATE submissions SET marks_awarded = ?, reassessment_teacher_comment = ?, reassessment_status = 'reviewed', marked_by = ?, marked_at = CURRENT_TIMESTAMP WHERE id = ?",
+                [marks, teacher_comment, req.user.id, id]
             );
         }
         res.json({ message: 'Reassessment resolved successfully' });
     } catch (error) {
         console.error("Error resolving reassessment:", error);
-        res.status(500).json({ error: 'Internal server error' });
+        res.status(500).json({ error: 'Internal server error: ' + error.message });
     }
 });
 

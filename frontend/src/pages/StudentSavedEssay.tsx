@@ -104,9 +104,17 @@ export default function StudentSavedEssay() {
             await api.post(`/submissions/${id}/reassess`, { request_data });
             setSubmission(prev => prev ? { ...prev, reassessment_status: 'requested', reassessment_request: request_data } : null);
             alert('Reassessment request submitted successfully!');
-        } catch (err) {
+        } catch (err: any) {
             console.error(err);
-            alert('Failed to submit reassessment request.');
+            const status = err?.response?.status;
+            const serverMsg = err?.response?.data?.error;
+            if (status === 401) {
+                alert('Your session expired. Please sign in again to submit reassessment.');
+                logout();
+                navigate('/login');
+            } else {
+                alert(serverMsg ? `Failed to submit reassessment request: ${serverMsg}` : 'Failed to submit reassessment request. Please try again.');
+            }
         } finally {
             setIsSubmitting(false);
         }

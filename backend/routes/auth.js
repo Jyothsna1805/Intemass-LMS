@@ -196,7 +196,7 @@ router.post('/login', async (req, res) => {
                 school_name: school.name,
                 school_code: school.code
             };
-            const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '1d' });
+            const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '7d' });
             return res.json({ message: 'Login successful', token, user: payload });
         }
 
@@ -271,7 +271,7 @@ router.post('/login', async (req, res) => {
             class_name: profile ? profile.class_name : null
         };
 
-        const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '1d' });
+        const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '7d' });
         res.json({ message: 'Login successful', token, user: payload });
 
     } catch (error) {

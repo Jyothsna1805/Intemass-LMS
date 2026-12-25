@@ -13,7 +13,7 @@ const initDb = async () => {
     if (dbType === 'postgres') {
         dbInstance = new Pool(
             process.env.DATABASE_URL 
-                ? { connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 12000 }
+                ? { connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 12000, idleTimeoutMillis: 15000, keepAlive: true }
                 : {
                     user: process.env.DB_USER,
                     host: process.env.DB_HOST,
@@ -21,9 +21,14 @@ const initDb = async () => {
                     password: process.env.DB_PASSWORD,
                     port: process.env.DB_PORT,
                     ssl: { rejectUnauthorized: false },
-                    connectionTimeoutMillis: 12000
+                    connectionTimeoutMillis: 12000,
+                    idleTimeoutMillis: 15000,
+                    keepAlive: true
                 }
         );
+        dbInstance.on('error', (poolErr) => {
+            console.warn('Postgres pool idle client warning:', poolErr.message);
+        });
 
         // Create tables
         const schemaSql = fs.readFileSync(path.join(__dirname, 'schema.sql')).toString();
@@ -50,6 +55,7 @@ const initDb = async () => {
                 await dbInstance.query('ALTER TABLE submissions ADD COLUMN IF NOT EXISTS reassessment_status VARCHAR(20) DEFAULT \'none\'');
                 await dbInstance.query('ALTER TABLE submissions ADD COLUMN IF NOT EXISTS reassessment_request TEXT');
                 await dbInstance.query('ALTER TABLE submissions ADD COLUMN IF NOT EXISTS reassessment_teacher_comment TEXT');
+                await dbInstance.query('ALTER TABLE submissions ALTER COLUMN marks_awarded TYPE DOUBLE PRECISION').catch(() => {});
 
                 // Multi-tenant school migrations for Postgres
                 await dbInstance.query(`
@@ -254,10 +260,23 @@ const formatSqliteSql = (sql) => {
     return sql.replace(/\$([0-9]+)/g, '?');
 };
 
+const isTransientPgError = (err) => {
+    const msg = (err && err.message) ? err.message : '';
+    return /Connection terminated|ECONNRESET|ETIMEDOUT|Client has encountered a connection error|terminating connection/i.test(msg);
+};
+
 const query = async (text, params) => {
     if (dbType === 'postgres') {
-        const res = await dbInstance.query(text, params);
-        return res.rows;
+        try {
+            const res = await dbInstance.query(text, params);
+            return res.rows;
+        } catch (err) {
+            if (isTransientPgError(err)) {
+                const res = await dbInstance.query(text, params);
+                return res.rows;
+            }
+            throw err;
+        }
     } else {
         const sqliteSql = formatSqliteSql(text);
         return new Promise((resolve, reject) => {
@@ -274,8 +293,16 @@ const query = async (text, params) => {
 
 const execute = async (text, params) => {
     if (dbType === 'postgres') {
-        const res = await dbInstance.query(text, params);
-        return res;
+        try {
+            const res = await dbInstance.query(text, params);
+            return res;
+        } catch (err) {
+            if (isTransientPgError(err)) {
+                const res = await dbInstance.query(text, params);
+                return res;
+            }
+            throw err;
+        }
     } else {
         const sqliteSql = formatSqliteSql(text);
         return new Promise((resolve, reject) => {
